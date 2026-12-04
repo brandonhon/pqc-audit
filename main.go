@@ -64,8 +64,19 @@ func run(addr string, noBrowser bool) error {
 		base = "http://[::1]:" + strconv.Itoa(port) + "/"
 	}
 
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	ctx, quit := context.WithCancel(ctx)
+	defer quit()
+
 	srv := newServer(port, web.Static(), log)
-	hs := &http.Server{Handler: srv.handler(), ReadHeaderTimeout: 10 * time.Second}
+	srv.onQuit = quit
+	hs := &http.Server{
+		Handler:           srv.handler(),
+		ReadHeaderTimeout: 10 * time.Second,
+		// Requests inherit ctx, so quitting also stops a scan in progress.
+		BaseContext: func(net.Listener) context.Context { return ctx },
+	}
 	errc := make(chan error, 1)
 	go func() { errc <- hs.Serve(ln) }()
 
@@ -74,15 +85,13 @@ func run(addr string, noBrowser bool) error {
 	if !audit.IsAdmin() {
 		fmt.Println("Tip: run as root/administrator to also check sshd and every user's keys.")
 	}
-	fmt.Println("Press Ctrl+C to quit.")
+	fmt.Println("Press Ctrl+C or use Quit in the page to stop.")
 	if !noBrowser {
 		if err := openBrowser(base + "#boot=" + srv.bootCode); err != nil {
 			fmt.Println("Could not open a browser; open the link above yourself.")
 		}
 	}
 
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
 	select {
 	case err := <-errc:
 		return err

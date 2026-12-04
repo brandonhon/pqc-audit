@@ -13,6 +13,8 @@ make build && ./dist/pqc-audit       # opens your browser
 sudo ./dist/pqc-audit -no-browser    # as root: also sshd -T and every user's keys
 ```
 
+Stop it with **Quit** in the page or Ctrl+C in the terminal.
+
 Over SSH on a headless server, use `-no-browser` and forward the port:
 `ssh -L 7720:127.0.0.1:7720 server`, then open the private link it prints.
 

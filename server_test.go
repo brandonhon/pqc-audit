@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 	"testing/fstest"
+	"time"
 )
 
 func testServer() (*server, http.Handler, string) {
@@ -76,5 +77,22 @@ func TestIsLoopback(t *testing.T) {
 		if isLoopback(addr) != want {
 			t.Errorf("%s: want %v", addr, want)
 		}
+	}
+}
+
+func TestQuitNeedsTokenAndStops(t *testing.T) {
+	s, h, host := testServer()
+	quit := make(chan struct{})
+	s.onQuit = func() { close(quit) }
+	if w := do(h, "POST", host, "/api/quit", "", "wrong"); w.Code != http.StatusUnauthorized {
+		t.Fatalf("bad token: got %d", w.Code)
+	}
+	if w := do(h, "POST", host, "/api/quit", "", s.token); w.Code != http.StatusOK {
+		t.Fatalf("good token: got %d", w.Code)
+	}
+	select {
+	case <-quit:
+	case <-time.After(time.Second):
+		t.Fatal("onQuit was not called")
 	}
 }

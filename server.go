@@ -25,6 +25,7 @@ type server struct {
 	log      *slog.Logger
 	mu       sync.Mutex
 	bootCode string // emptied once used
+	onQuit   func() // stops the program; set by main
 }
 
 func randHex(n int) string {
@@ -43,6 +44,7 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc("POST /api/boot", s.boot)
 	mux.Handle("GET /api/info", s.auth(http.HandlerFunc(s.info)))
 	mux.Handle("POST /api/scan", s.auth(http.HandlerFunc(s.scan)))
+	mux.Handle("POST /api/quit", s.auth(http.HandlerFunc(s.quit)))
 	return s.hostCheck(securityHeaders(mux))
 }
 
@@ -107,6 +109,15 @@ func (s *server) boot(w http.ResponseWriter, r *http.Request) {
 
 func (s *server) info(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"host": audit.LocalHostInfo(), "version": version})
+}
+
+// quit answers first, then stops the program, so the page can show that it quit.
+func (s *server) quit(w http.ResponseWriter, _ *http.Request) {
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+	s.log.Info("quit from the web page")
+	if s.onQuit != nil {
+		go s.onQuit()
+	}
 }
 
 func (s *server) scan(w http.ResponseWriter, r *http.Request) {

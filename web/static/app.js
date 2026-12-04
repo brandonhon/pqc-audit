@@ -403,6 +403,7 @@ function finish(summary, stopped) {
 // Running an audit: the response is newline-delimited JSON, read as it arrives.
 // ---------------------------------------------------------------------------
 let controller = null;
+let scanning = Promise.resolve(); // the current scan(), so Quit can wait for it to unwind
 
 function setRunning(on) {
   const btn = $("#run");
@@ -470,7 +471,29 @@ async function scan() {
 }
 
 // ---------------------------------------------------------------------------
+// Quit stops the program itself, then the page says so.
+// ---------------------------------------------------------------------------
+async function quit() {
+  if (controller && !confirm("An audit is still running. Stop it and quit PQC Audit?")) return;
+  if (controller) { controller.abort(); await scanning; }
+  const res = await api("api/quit", { method: "POST" }).catch(() => null);
+  if (!res || !res.ok) {
+    showBanner("PQC Audit did not respond. It may already have stopped; otherwise press Ctrl+C in its terminal.");
+    return;
+  }
+  sessionStorage.removeItem("pqc-token");
+  document.title = "PQC Audit (stopped)";
+  $("#quit").remove();
+  $("#host").replaceChildren();
+  $("#banner").hidden = true;
+  $("main").replaceChildren(h("section", { class: "stopped" },
+    h("h1", { text: "PQC Audit has stopped." }),
+    h("p", { text: "You can close this tab. Run pqc-audit again to start a new audit." })));
+}
+
+// ---------------------------------------------------------------------------
 document.addEventListener("DOMContentLoaded", () => {
+  $("#quit").addEventListener("click", quit);
   lattice.build();
   renderTally();
   setMode("local");
@@ -485,6 +508,6 @@ document.addEventListener("DOMContentLoaded", () => {
     setMode(next);
     $(`.modes [data-kind="${next}"]`).focus();
   });
-  $("#scan-form").addEventListener("submit", (e) => { e.preventDefault(); scan(); });
+  $("#scan-form").addEventListener("submit", (e) => { e.preventDefault(); if (controller) scan(); else scanning = scan(); });
   boot();
 });
