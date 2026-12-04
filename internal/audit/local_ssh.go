@@ -1,0 +1,476 @@
+package audit
+
+import (
+	"bufio"
+	"context"
+	"fmt"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+)
+
+// ---------------------------------------------------------------------------
+// ssh_config / sshd_config reading
+// ---------------------------------------------------------------------------
+
+type cfgLine struct {
+	file string
+	line int
+	key  string // lowercased keyword
+	val  string
+}
+
+// readSSHConf reads an OpenSSH config file, expanding Include directives in
+// place. Relative Include paths are resolved against base.
+func readSSHConf(path, base string, depth int) ([]cfgLine, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = f.Close() }()
+	var out []cfgLine
+	sc := bufio.NewScanner(f)
+	n := 0
+	for sc.Scan() {
+		n++
+		l := strings.TrimSpace(sc.Text())
+		if l == "" || strings.HasPrefix(l, "#") {
+			continue
+		}
+		i := strings.IndexAny(l, " \t=")
+		if i <= 0 {
+			continue
+		}
+		k, v := l[:i], l[i+1:]
+		k = strings.ToLower(k)
+		v = strings.Trim(strings.TrimSpace(strings.TrimLeft(v, " \t=")), `"`)
+		if k == "include" && depth < 5 {
+			for _, pat := range strings.Fields(v) {
+				if !filepath.IsAbs(pat) && !strings.HasPrefix(pat, "~") {
+					pat = filepath.Join(base, pat)
+				}
+				matches, _ := filepath.Glob(pat)
+				for _, m := range matches {
+					sub, _ := readSSHConf(m, base, depth+1)
+					out = append(out, sub...)
+				}
+			}
+			continue
+		}
+		out = append(out, cfgLine{file: path, line: n, key: k, val: v})
+	}
+	return out, sc.Err()
+}
+
+// whereSet lists where a keyword is set: "file line N (Keyword)".
+func whereSet(lines []cfgLine, keyword string) string {
+	var at []string
+	for _, l := range lines {
+		if l.key == strings.ToLower(keyword) {
+			at = append(at, fmt.Sprintf("%s line %d (%s)", l.file, l.line, keyword))
+		}
+	}
+	if len(at) == 0 {
+		return "OpenSSH default, " + keyword + " not set"
+	}
+	return strings.Join(at, ", ")
+}
+
+// globalSettings returns each keyword's first value outside Match/Host
+// blocks, which is what sshd and ssh use for the global setting.
+func globalSettings(lines []cfgLine) map[string][]string {
+	m := map[string][]string{}
+	for _, l := range lines {
+		if l.key == "match" || l.key == "host" {
+			break
+		}
+		if _, ok := m[l.key]; ok && l.key != "hostkey" {
+			continue
+		}
+		m[l.key] = append(m[l.key], l.val)
+	}
+	return m
+}
+
+// parseDump reads `sshd -T` / `ssh -G` output into keyword -> values.
+func parseDump(out string) map[string][]string {
+	m := map[string][]string{}
+	for _, l := range strings.Split(out, "\n") {
+		k, v, ok := strings.Cut(strings.TrimSpace(l), " ")
+		if ok {
+			m[k] = append(m[k], v)
+		}
+	}
+	return m
+}
+
+func first(m map[string][]string, k string) string {
+	if v := m[k]; len(v) > 0 {
+		return v[0]
+	}
+	return ""
+}
+
+// ---------------------------------------------------------------------------
+// Key reporting
+// ---------------------------------------------------------------------------
+
+const planKeysTitle = "Keys that are fine today but not quantum-safe"
+
+func (e *sysEnv) planKeysFix() string {
+	if e.mldsaKeys {
+		return "This OpenSSH supports a hybrid post-quantum key type. Once every server and git host the key is used with accepts it, replace the key:\n" +
+			"    ssh-keygen -t mldsa44-ed25519\n" +
+			"Until then, keep these on your migration list."
+	}
+	return "Nothing to do yet: this OpenSSH has no post-quantum key type. Newer OpenSSH releases add a hybrid ML-DSA key\n" +
+		"(ssh-keygen -t mldsa44-ed25519). Keep these on your migration list and replace them once you can."
+}
+
+func (e *sysEnv) newKeyCmd(file string) string {
+	s := "ssh-keygen -t ecdsa -b 384 -f " + file
+	if e.mldsaKeys {
+		s += "\n    # post-quantum alternative, once every server accepts it: ssh-keygen -t mldsa44-ed25519"
+	}
+	return s
+}
+
+// keyFixText gives the title and fix for a key below the CNSA 1.0 floor.
+func (e *sysEnv) keyFixText(ctx string) (string, string) {
+	switch ctx {
+	case "authkeys":
+		return "Weak key allowed to log in (authorized_keys)",
+			"Ask the key's owner for a new key (ssh-keygen -t ecdsa -b 384), add it to the file, then delete the old line."
+	case "host":
+		reload := "sshd -t && systemctl reload sshd"
+		if runtime.GOOS == "windows" {
+			reload = "Restart-Service sshd"
+		}
+		return "Weak SSH server host key",
+			"If it is an ECDSA P-256 key, stop offering it by listing only the good keys in sshd_config:\n" +
+				"    HostKey " + filepath.Join(e.sshConfDir, "ssh_host_ed25519_key") + "\n" +
+				"    HostKey " + filepath.Join(e.sshConfDir, "ssh_host_rsa_key") + "\n" +
+				"If it is RSA under 3072 bits, replace it. Clients will see a host key change warning, so tell users first:\n" +
+				"    ssh-keygen -t rsa -b 4096 -N '' -f " + filepath.Join(e.sshConfDir, "ssh_host_rsa_key") + "\n" +
+				"Then reload sshd:\n" +
+				"    " + reload
+	case "signing":
+		return "Weak git commit signing key",
+			"Make a new signing key and point git at it:\n    " + e.newKeyCmd("~/.ssh/git_signing") + "\n" +
+				"    git config --global user.signingkey ~/.ssh/git_signing.pub\n" +
+				"Add the new .pub to your git host as a signing key."
+	case "ca":
+		return "Weak SSH certificate authority key (TrustedUserCAKeys)",
+			"Create a new CA key (ssh-keygen -t ecdsa -b 384), re-sign user certificates with it, and point TrustedUserCAKeys at the new public key."
+	}
+	return "Weak SSH key (DSA, RSA under 3072, or ECDSA P-256)",
+		"Make a new key:\n    " + e.newKeyCmd("~/.ssh/id_ecdsa384") + "\n" +
+			"Put the new .pub on every server and git host that has the old one, update any IdentityFile lines, then delete the old key."
+}
+
+func (e *sysEnv) reportKey(r *Reporter, ctx, where string, k KeyInfo) {
+	switch k.Rate() {
+	case Fix:
+		title, fix := e.keyFixText(ctx)
+		r.Fix(title, where, fix)
+	case Plan:
+		r.Plan(planKeysTitle, where, e.planKeysFix())
+	case Pass:
+		r.Pass(where + " is post-quantum")
+	default:
+		r.Review("Unrecognized key type", where, "Check what this key is and whether it is still needed.")
+	}
+}
+
+func keyWhere(path string, k KeyInfo, comment string) string {
+	s := path + " (" + k.String()
+	if comment != "" {
+		s += `, "` + comment + `"`
+	}
+	return s + ")"
+}
+
+// checkKeyFile rates every key in a public key file (or authorized_keys).
+func (e *sysEnv) checkKeyFile(r *Reporter, ctx, path string) {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return
+	}
+	found := false
+	for _, l := range strings.Split(string(b), "\n") {
+		l = strings.TrimSpace(l)
+		if l == "" || strings.HasPrefix(l, "#") {
+			continue
+		}
+		k, comment, err := ParseKeyLine(l)
+		if err != nil {
+			continue
+		}
+		found = true
+		e.reportKey(r, ctx, keyWhere(path, k, comment), k)
+	}
+	if !found && ctx != "authkeys" {
+		r.Review("Key file could not be read", path, "It's empty or not a key. Check it with: ssh-keygen -l -f "+path)
+	}
+}
+
+// ---------------------------------------------------------------------------
+// Checks
+// ---------------------------------------------------------------------------
+
+func (e *sysEnv) checkVersions(ctx context.Context, r *Reporter) {
+	if e.ssh == "" && e.sshd == "" {
+		r.Note("OpenSSH is not installed.")
+		return
+	}
+	if e.ssh != "" {
+		out, _ := run(ctx, e.ssh, "-V")
+		checkOpenSSHVersion(r, "ssh client", out, "")
+	}
+	if e.sshd != "" {
+		out, _ := run(ctx, e.sshd, "-V")
+		checkOpenSSHVersion(r, "sshd", out, "")
+	}
+}
+
+func (e *sysEnv) checkSSHServer(ctx context.Context, r *Reporter) {
+	cfgPath := filepath.Join(e.sshConfDir, "sshd_config")
+	if _, err := os.Stat(cfgPath); err != nil && e.sshd == "" {
+		r.Note("No SSH server (sshd) on this machine.")
+		return
+	}
+	lines, ferr := readSSHConf(cfgPath, e.sshConfDir, 0)
+	reload := "sshd -t && systemctl reload sshd"
+	if runtime.GOOS == "windows" {
+		reload = "Restart-Service sshd"
+	}
+	s := algScope{who: "SSH server", ordered: true, recKex: e.recKex,
+		howTo: "Set this in " + cfgPath + " (or the file shown), then run: " + reload}
+
+	var cfg map[string][]string
+	if e.admin && e.sshd != "" {
+		out, err := run(ctx, e.sshd, "-T")
+		if err == nil {
+			cfg = parseDump(out)
+		} else {
+			r.Review("sshd config could not be read", e.sshd+" -T", "Run sshd -t to find the config error. Settings were read from the files instead.")
+		}
+	}
+	effective := cfg != nil
+	if !effective {
+		if ferr != nil {
+			r.Note("Could not read " + cfgPath + ": " + ferr.Error() + ". Only host key files were checked.")
+		} else if !e.admin {
+			r.Note("Not running as administrator, so sshd settings were read from its config files rather than from sshd itself.")
+		}
+		cfg = globalSettings(lines)
+	}
+
+	// value gets a setting; partial is true for +/-/^ lists, which change
+	// OpenSSH's defaults rather than replace them.
+	value := func(key string) (string, bool, bool) {
+		v := first(cfg, key)
+		if v == "" {
+			return "", false, false
+		}
+		if !effective && strings.ContainsAny(v[:1], "+-^") {
+			return v[1:], true, true
+		}
+		return v, false, true
+	}
+
+	if v, partial, ok := value("kexalgorithms"); ok {
+		sc := s
+		sc.where, sc.partial = whereSet(lines, "KexAlgorithms"), partial
+		checkKex(r, sc, v)
+	} else if e.sshd != "" {
+		out, _ := run(ctx, e.sshd, "-V")
+		if _, n := opensshVersion(out); n >= 900 {
+			r.Pass("SSH server KexAlgorithms not set: OpenSSH defaults are post-quantum")
+		}
+	}
+
+	pkName := "PubkeyAcceptedAlgorithms"
+	v, partial, ok := value("pubkeyacceptedalgorithms")
+	if !ok {
+		pkName = "PubkeyAcceptedKeyTypes"
+		v, partial, ok = value("pubkeyacceptedkeytypes")
+	}
+	if ok {
+		sc := s
+		sc.where, sc.partial = whereSet(lines, pkName), partial
+		checkSigAlgs(r, sc, pkName, v)
+	}
+	if v, partial, ok := value("hostkeyalgorithms"); ok && hasAlg(v, "ssh-rsa", "ssh-dss") {
+		var keep []string
+		for _, a := range splitList(v) {
+			if !strings.Contains(a, "nistp256") {
+				keep = append(keep, a)
+			}
+		}
+		sc := s
+		sc.where, sc.partial = whereSet(lines, "HostKeyAlgorithms"), partial
+		checkSigAlgs(r, sc, "HostKeyAlgorithms", strings.Join(keep, ","))
+	}
+	if v, partial, ok := value("ciphers"); ok {
+		sc := s
+		sc.where, sc.partial = whereSet(lines, "Ciphers"), partial
+		checkCiphers(r, sc, v)
+	}
+	if v, partial, ok := value("macs"); ok {
+		sc := s
+		sc.where, sc.partial = whereSet(lines, "MACs"), partial
+		checkMACs(r, sc, v)
+	}
+
+	// Host keys
+	hostKeys := cfg["hostkey"]
+	if len(hostKeys) == 0 {
+		hostKeys, _ = filepath.Glob(filepath.Join(e.sshConfDir, "ssh_host_*_key"))
+	}
+	for _, hk := range hostKeys {
+		if _, err := os.Stat(hk + ".pub"); err == nil {
+			e.checkKeyFile(r, "host", hk+".pub")
+		} else if b, err := os.ReadFile(hk); err == nil {
+			if k, err := ParsePrivateKey(b); err == nil {
+				e.reportKey(r, "host", keyWhere(hk, k, ""), k)
+			}
+		}
+	}
+	if ca := first(cfg, "trustedusercakeys"); ca != "" && ca != "none" {
+		e.checkKeyFile(r, "ca", ca)
+	}
+}
+
+// sshG runs `ssh -G host` as the person running the audit.
+func (e *sysEnv) sshG(ctx context.Context, host string) map[string][]string {
+	var out string
+	var err error
+	if e.admin && runtime.GOOS != "windows" && os.Getenv("SUDO_USER") != "" {
+		out, err = run(ctx, "sudo", "-n", "-u", e.user, e.ssh, "-G", host)
+	} else {
+		out, err = run(ctx, e.ssh, "-G", host)
+	}
+	if err != nil {
+		return nil
+	}
+	return parseDump(out)
+}
+
+func (e *sysEnv) checkSSHClient(ctx context.Context, r *Reporter) {
+	if e.ssh == "" {
+		r.Note("No ssh client on this machine.")
+		return
+	}
+	userCfg := filepath.Join(e.home, ".ssh", "config")
+	sysLines, _ := readSSHConf(filepath.Join(e.sshConfDir, "ssh_config"), e.sshConfDir, 0)
+	userLines, _ := readSSHConf(userCfg, filepath.Join(e.home, ".ssh"), 0)
+	lines := append(sysLines, userLines...)
+
+	def := e.sshG(ctx, "pqc-audit.invalid")
+	if def == nil {
+		r.Review("ssh client config could not be read", "ssh -G", "Run ssh -G localhost to see the config error.")
+		return
+	}
+	s := algScope{who: "SSH client", ordered: true, recKex: e.recKex,
+		howTo: "Set this in " + userCfg + " (or the file shown), or delete the line to use the defaults:"}
+	at := func(k string) algScope { c := s; c.where = whereSet(lines, k); return c }
+	checkKex(r, at("KexAlgorithms"), first(def, "kexalgorithms"))
+	checkSigAlgs(r, at("HostKeyAlgorithms"), "HostKeyAlgorithms", first(def, "hostkeyalgorithms"))
+	checkCiphers(r, at("Ciphers"), first(def, "ciphers"))
+	checkMACs(r, at("MACs"), first(def, "macs"))
+
+	// Hosts in ~/.ssh/config that override the algorithm settings.
+	var hosts []string
+	seen := map[string]bool{}
+	for _, l := range userLines {
+		if l.key != "host" {
+			continue
+		}
+		for _, h := range strings.Fields(l.val) {
+			if !strings.ContainsAny(h, "*?!") && !seen[h] && len(hosts) < 40 {
+				seen[h] = true
+				hosts = append(hosts, h)
+			}
+		}
+	}
+	for _, h := range hosts {
+		if ctx.Err() != nil {
+			return
+		}
+		hc := e.sshG(ctx, h)
+		if hc == nil {
+			continue
+		}
+		hs := s
+		hs.where = userCfg + " (Host " + h + ")"
+		if v := first(hc, "kexalgorithms"); v != first(def, "kexalgorithms") {
+			checkKex(r, hs, v)
+		}
+		if v := first(hc, "ciphers"); v != first(def, "ciphers") {
+			checkCiphers(r, hs, v)
+		}
+		if v := first(hc, "macs"); v != first(def, "macs") {
+			checkMACs(r, hs, v)
+		}
+	}
+}
+
+var skipSSHFiles = map[string]bool{
+	"config": true, "authorized_keys": true, "authorized_keys2": true, "environment": true,
+	"rc": true, "allowed_signers": true,
+}
+
+func (e *sysEnv) checkSSHKeys(ctx context.Context, r *Reporter) {
+	if !e.admin {
+		r.Note("Not running as administrator, so only your own keys were checked.")
+	}
+	total := 0
+	for _, home := range e.homes {
+		dir := filepath.Join(home, ".ssh")
+		ents, err := os.ReadDir(dir)
+		if err != nil {
+			continue
+		}
+		for _, d := range ents {
+			name := d.Name()
+			path := filepath.Join(dir, name)
+			if d.IsDir() || skipSSHFiles[name] || strings.HasPrefix(name, "known_hosts") ||
+				strings.HasPrefix(name, "config") {
+				continue
+			}
+			if strings.HasSuffix(name, ".pub") {
+				total++
+				e.checkKeyFile(r, "user", path)
+				continue
+			}
+			if _, err := os.Stat(path + ".pub"); err == nil {
+				continue // rated through its .pub
+			}
+			b, err := os.ReadFile(path)
+			if err != nil || len(b) > 64<<10 || !strings.Contains(string(b[:min(len(b), 100)]), "PRIVATE KEY") {
+				continue
+			}
+			total++
+			k, err := ParsePrivateKey(b)
+			if err != nil {
+				r.Review("Key file could not be read", path+" ("+err.Error()+")",
+					"Write its public half next to it so it can be checked: ssh-keygen -y -f "+path+" > "+path+".pub")
+				continue
+			}
+			e.reportKey(r, "user", keyWhere(path, k, ""), k)
+		}
+		for _, ak := range []string{"authorized_keys", "authorized_keys2"} {
+			if fi, err := os.Stat(filepath.Join(dir, ak)); err == nil && fi.Size() > 0 {
+				e.checkKeyFile(r, "authkeys", filepath.Join(dir, ak))
+			}
+		}
+	}
+	if runtime.GOOS == "windows" && e.admin {
+		e.checkKeyFile(r, "authkeys", filepath.Join(e.sshConfDir, "administrators_authorized_keys"))
+	}
+	if total == 0 {
+		r.Note("No SSH keys found.")
+	}
+}

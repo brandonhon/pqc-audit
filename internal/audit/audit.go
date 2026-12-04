@@ -1,0 +1,150 @@
+// Package audit runs post-quantum readiness checks and streams what it finds
+// as events, so the UI can show results while the audit is still running.
+//
+// Severities follow the NSA push toward CNSA 2.0, with CNSA 1.0 as the
+// interim floor:
+//   - fix:    below the CNSA 1.0 floor, or no post-quantum key exchange
+//   - review: needs a look (unreadable files, PQ enabled but not preferred)
+//   - plan:   fine today but quantum-vulnerable; on the migration list
+//   - pass:   meets the guidance
+package audit
+
+import (
+	"context"
+	"fmt"
+	"time"
+)
+
+type Severity string
+
+const (
+	Fix    Severity = "fix"
+	Review Severity = "review"
+	Plan   Severity = "plan"
+	Pass   Severity = "pass"
+)
+
+// Event is one line of the audit stream.
+type Event struct {
+	Type    string      `json:"type"` // start | check | finding | pass | note | done
+	Check   string      `json:"check,omitempty"`
+	State   string      `json:"state,omitempty"` // running | done (type=check)
+	Sev     Severity    `json:"sev,omitempty"`
+	Title   string      `json:"title,omitempty"`
+	Where   string      `json:"where,omitempty"`
+	Fix     string      `json:"fix,omitempty"`
+	Text    string      `json:"text,omitempty"`
+	Target  string      `json:"target,omitempty"`
+	Checks  []CheckInfo `json:"checks,omitempty"`
+	Summary *Summary    `json:"summary,omitempty"`
+}
+
+type CheckInfo struct {
+	ID    string `json:"id"`
+	Title string `json:"title"`
+}
+
+// Summary counts distinct findings (same severity and title count once,
+// however many places they were found) and passed checks.
+type Summary struct {
+	Fix     int    `json:"fix"`
+	Review  int    `json:"review"`
+	Plan    int    `json:"plan"`
+	Pass    int    `json:"pass"`
+	Elapsed string `json:"elapsed"`
+}
+
+type Check struct {
+	ID    string
+	Title string
+	Run   func(ctx context.Context, r *Reporter)
+}
+
+// Reporter is what a check uses to report. Checks run one at a time.
+type Reporter struct {
+	emit   func(Event)
+	check  string
+	seen   map[string]bool
+	groups map[string]Severity
+	passes int
+}
+
+func (r *Reporter) finding(sev Severity, title, where, fix string) {
+	k := string(sev) + "|" + title + "|" + where
+	if r.seen[k] {
+		return
+	}
+	r.seen[k] = true
+	r.groups[string(sev)+"|"+title] = sev
+	r.emit(Event{Type: "finding", Check: r.check, Sev: sev, Title: title, Where: where, Fix: fix})
+}
+
+func (r *Reporter) Fix(title, where, fix string)    { r.finding(Fix, title, where, fix) }
+func (r *Reporter) Review(title, where, fix string) { r.finding(Review, title, where, fix) }
+func (r *Reporter) Plan(title, where, fix string)   { r.finding(Plan, title, where, fix) }
+
+// Add reports at a computed severity; Pass becomes a passed check.
+func (r *Reporter) Add(sev Severity, title, where, fix string) {
+	if sev == Pass {
+		r.Pass(where)
+		return
+	}
+	r.finding(sev, title, where, fix)
+}
+
+func (r *Reporter) Pass(text string) {
+	k := "pass|" + text
+	if r.seen[k] {
+		return
+	}
+	r.seen[k] = true
+	r.passes++
+	r.emit(Event{Type: "pass", Check: r.check, Text: text})
+}
+
+// Note is context that is neither a finding nor a pass, such as a skipped part.
+func (r *Reporter) Note(text string) {
+	r.emit(Event{Type: "note", Check: r.check, Text: text})
+}
+
+// Run runs checks in order, streaming events to emit, and returns the summary.
+func Run(ctx context.Context, target string, checks []Check, emit func(Event)) Summary {
+	start := time.Now()
+	infos := make([]CheckInfo, len(checks))
+	for i, c := range checks {
+		infos[i] = CheckInfo{c.ID, c.Title}
+	}
+	emit(Event{Type: "start", Target: target, Checks: infos})
+
+	r := &Reporter{emit: emit, seen: map[string]bool{}, groups: map[string]Severity{}}
+	for _, c := range checks {
+		if ctx.Err() != nil {
+			break
+		}
+		r.check = c.ID
+		emit(Event{Type: "check", Check: c.ID, State: "running"})
+		func() {
+			defer func() {
+				if p := recover(); p != nil {
+					r.Note(fmt.Sprintf("This check stopped early: %v", p))
+				}
+			}()
+			c.Run(ctx, r)
+		}()
+		emit(Event{Type: "check", Check: c.ID, State: "done"})
+	}
+
+	s := Summary{Pass: r.passes, Elapsed: time.Since(start).Round(100 * time.Millisecond).String()}
+	for _, sev := range r.groups {
+		switch sev {
+		case Fix:
+			s.Fix++
+		case Review:
+			s.Review++
+		case Plan:
+			s.Plan++
+		}
+	}
+	emit(Event{Type: "done", Summary: &s})
+	return s
+}

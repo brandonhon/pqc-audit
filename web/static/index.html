@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>PQC Audit</title>
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="app.css">
+<script src="app.js" defer></script>
+</head>
+<body>
+<header class="bar">
+  <a class="brand" href="./">
+    <svg viewBox="0 0 24 24" aria-hidden="true" class="mark">
+      <circle cx="5" cy="5" r="2.2"/><circle cx="12" cy="5" r="2.2"/><circle cx="19" cy="5" r="2.2"/>
+      <circle cx="5" cy="12" r="2.2"/><circle cx="12" cy="12" r="2.2" class="hot"/><circle cx="19" cy="12" r="2.2"/>
+      <circle cx="5" cy="19" r="2.2"/><circle cx="12" cy="19" r="2.2"/><circle cx="19" cy="19" r="2.2"/>
+    </svg>
+    PQC Audit
+  </a>
+  <div class="host" id="host" aria-live="polite"></div>
+</header>
+
+<div class="banner" id="banner" role="alert" hidden></div>
+
+<main>
+  <section class="hero">
+    <div class="intro">
+      <h1 id="headline">Find the cryptography a quantum computer will break.</h1>
+      <p class="lede" id="lede">NSA has told owners of national security systems to move to post-quantum cryptography now, under CNSA 2.0.
+        This audit checks SSH, TLS, certificates and signing keys against that guidance and tells you exactly what to change.</p>
+
+      <form id="scan-form" class="scan" novalidate>
+        <div class="modes" role="radiogroup" aria-label="What to audit">
+          <button type="button" role="radio" data-kind="local" aria-checked="true">This computer</button>
+          <button type="button" role="radio" data-kind="ssh" aria-checked="false">SSH server</button>
+          <button type="button" role="radio" data-kind="tls" aria-checked="false">Website</button>
+        </div>
+        <div class="target-row">
+          <label for="target" class="sr-only" id="target-label">Address</label>
+          <input id="target" name="target" autocomplete="off" autocapitalize="off" spellcheck="false" list="recent" hidden>
+          <datalist id="recent"></datalist>
+          <button type="submit" class="run" id="run">Run audit</button>
+        </div>
+        <p class="hint" id="hint"></p>
+        <p class="error" id="form-error" role="alert" hidden></p>
+      </form>
+    </div>
+
+    <figure class="board">
+      <svg id="lattice" role="img" aria-labelledby="lattice-desc"></svg>
+      <figcaption>
+        <p class="sr-only" id="lattice-desc">Each dot is one result, colored by severity.</p>
+        <div class="tally" id="tally" role="group" aria-label="Filter results by severity"></div>
+      </figcaption>
+    </figure>
+  </section>
+
+  <section class="results" id="results">
+    <div class="findings" id="findings">
+      <div class="empty" id="empty">
+        <h2>How results are sorted</h2>
+        <dl class="legend">
+          <div class="sev-fix"><dt>Must fix</dt><dd>Below the CNSA 1.0 floor, or no post-quantum key exchange. Traffic recorded today could be decrypted later.</dd></div>
+          <div class="sev-review"><dt>Should review</dt><dd>Probably fine, but needs a look: post-quantum is on but not preferred, or a file could not be read.</dd></div>
+          <div class="sev-plan"><dt>Plan for later</dt><dd>Fine today, but quantum-vulnerable. Put it on your migration list.</dd></div>
+          <div class="sev-pass"><dt>Passed</dt><dd>Meets the guidance.</dd></div>
+        </dl>
+      </div>
+      <div id="groups"></div>
+    </div>
+    <aside class="checks" id="checks-panel" hidden>
+      <h2 id="checks-title">Checks</h2>
+      <ol id="checks"></ol>
+      <p class="elapsed" id="elapsed"></p>
+    </aside>
+  </section>
+</main>
+
+<footer class="foot">
+  Runs on your machine. Nothing is sent anywhere except the connections to the servers you choose to scan.
+</footer>
+</body>
+</html>

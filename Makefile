@@ -1,0 +1,45 @@
+BINARY  := pqc-audit
+VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
+LDFLAGS := -s -w -X main.version=$(VERSION)
+DIST    := dist
+PLATFORMS := linux/amd64 linux/arm64 darwin/amd64 darwin/arm64 windows/amd64 windows/arm64
+
+.DEFAULT_GOAL := help
+.PHONY: help build run run-headless test cover lint fmt cross clean
+
+help: ## Show this help
+	@awk 'BEGIN {FS = ":.*## "; printf "Usage: make <target>\n\nTargets:\n"} /^[a-zA-Z_-]+:.*## / {printf "  \033[36m%-14s\033[0m %s\n", $$1, $$2}' $(MAKEFILE_LIST)
+
+build: ## Build for this machine into dist/
+	CGO_ENABLED=0 go build -trimpath -ldflags '$(LDFLAGS)' -o $(DIST)/$(BINARY)$(shell go env GOEXE) .
+
+run: build ## Build and start, opening the browser
+	./$(DIST)/$(BINARY)
+
+run-headless: build ## Build and start without a browser (prints the private link)
+	./$(DIST)/$(BINARY) -no-browser
+
+test: ## Run the tests with the race detector
+	go test -race -count=1 ./...
+
+cover: ## Run the tests and print coverage per package
+	go test -count=1 -cover ./...
+
+lint: ## gofmt check, go vet, and golangci-lint if installed
+	@test -z "$$(gofmt -l .)" || { echo "gofmt needed on:"; gofmt -l .; exit 1; }
+	go vet ./...
+	@if command -v golangci-lint >/dev/null; then golangci-lint run ./...; else echo "golangci-lint not installed; skipped"; fi
+
+fmt: ## Format the code
+	gofmt -w .
+
+cross: ## Build for Linux, macOS and Windows (amd64 + arm64) into dist/
+	@for p in $(PLATFORMS); do \
+		os=$${p%/*}; arch=$${p#*/}; ext=; [ $$os = windows ] && ext=.exe; \
+		echo "  $$os/$$arch"; \
+		CGO_ENABLED=0 GOOS=$$os GOARCH=$$arch go build -trimpath -ldflags '$(LDFLAGS)' \
+			-o $(DIST)/$(BINARY)-$$os-$$arch$$ext . || exit 1; \
+	done
+
+clean: ## Remove build output
+	rm -rf $(DIST)

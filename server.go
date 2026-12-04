@@ -1,0 +1,170 @@
+package main
+
+import (
+	"crypto/rand"
+	"crypto/subtle"
+	"encoding/hex"
+	"encoding/json"
+	"io/fs"
+	"log/slog"
+	"net"
+	"net/http"
+	"strconv"
+	"sync"
+
+	"pqc-audit/internal/audit"
+)
+
+// server serves the UI and the audit API on loopback. The API needs a
+// token; the browser gets it by trading a one-time boot code, so the token
+// never appears in a launcher's command line.
+type server struct {
+	port     int
+	token    string
+	static   fs.FS
+	log      *slog.Logger
+	mu       sync.Mutex
+	bootCode string // emptied once used
+}
+
+func randHex(n int) string {
+	b := make([]byte, n)
+	_, _ = rand.Read(b)
+	return hex.EncodeToString(b)
+}
+
+func newServer(port int, static fs.FS, log *slog.Logger) *server {
+	return &server{port: port, token: randHex(32), bootCode: randHex(16), static: static, log: log}
+}
+
+func (s *server) handler() http.Handler {
+	mux := http.NewServeMux()
+	mux.Handle("GET /", http.FileServerFS(s.static))
+	mux.HandleFunc("POST /api/boot", s.boot)
+	mux.Handle("GET /api/info", s.auth(http.HandlerFunc(s.info)))
+	mux.Handle("POST /api/scan", s.auth(http.HandlerFunc(s.scan)))
+	return s.hostCheck(securityHeaders(mux))
+}
+
+// hostCheck refuses any Host but our own loopback address, which blocks
+// DNS-rebinding pages from reaching the API.
+func (s *server) hostCheck(next http.Handler) http.Handler {
+	ok := map[string]bool{}
+	for _, h := range []string{"127.0.0.1", "localhost", "[::1]"} {
+		ok[h+":"+strconv.Itoa(s.port)] = true
+	}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !ok[r.Host] {
+			http.Error(w, "forbidden host", http.StatusForbidden)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func securityHeaders(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h := w.Header()
+		h.Set("Content-Security-Policy", "default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; connect-src 'self'; frame-ancestors 'none'")
+		h.Set("X-Content-Type-Options", "nosniff")
+		h.Set("Referrer-Policy", "no-referrer")
+		h.Set("Cache-Control", "no-store")
+		next.ServeHTTP(w, r)
+	})
+}
+
+func (s *server) auth(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if subtle.ConstantTimeCompare([]byte(r.Header.Get("X-Token")), []byte(s.token)) != 1 {
+			writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "This page's access has expired. Open the link printed in the terminal."})
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func writeJSON(w http.ResponseWriter, code int, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(code)
+	_ = json.NewEncoder(w).Encode(v)
+}
+
+func (s *server) boot(w http.ResponseWriter, r *http.Request) {
+	var req struct{ Code string }
+	_ = json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<10)).Decode(&req)
+	s.mu.Lock()
+	valid := s.bootCode != "" && subtle.ConstantTimeCompare([]byte(req.Code), []byte(s.bootCode)) == 1
+	if valid {
+		s.bootCode = ""
+	}
+	s.mu.Unlock()
+	if !valid {
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "This launch link was already used. Open the private link printed in the terminal."})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"token": s.token})
+}
+
+func (s *server) info(w http.ResponseWriter, _ *http.Request) {
+	writeJSON(w, http.StatusOK, map[string]any{"host": audit.LocalHostInfo(), "version": version})
+}
+
+func (s *server) scan(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Kind   string `json:"kind"`
+		Target string `json:"target"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4<<10)).Decode(&req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "bad request"})
+		return
+	}
+	var checks []audit.Check
+	var target string
+	var err error
+	switch req.Kind {
+	case "local":
+		checks, target = audit.LocalChecks(), audit.LocalHostInfo().Hostname
+	case "ssh":
+		checks, target, err = audit.SSHChecks(req.Target)
+	case "tls":
+		checks, target, err = audit.TLSChecks(req.Target)
+	default:
+		err = errBadKind
+	}
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	s.log.Info("scan started", "kind", req.Kind, "target", target)
+
+	w.Header().Set("Content-Type", "application/x-ndjson")
+	w.WriteHeader(http.StatusOK)
+	flusher, _ := w.(http.Flusher)
+	enc := json.NewEncoder(w)
+	sum := audit.Run(r.Context(), target, checks, func(e audit.Event) {
+		_ = enc.Encode(e)
+		if flusher != nil {
+			flusher.Flush()
+		}
+	})
+	s.log.Info("scan finished", "kind", req.Kind, "target", target, "fix", sum.Fix, "review", sum.Review, "plan", sum.Plan, "elapsed", sum.Elapsed)
+}
+
+type kindError struct{}
+
+func (kindError) Error() string { return "unknown scan type" }
+
+var errBadKind error = kindError{}
+
+// isLoopback reports whether addr's host is a loopback address or localhost.
+func isLoopback(addr string) bool {
+	host, _, err := net.SplitHostPort(addr)
+	if err != nil {
+		return false
+	}
+	if host == "localhost" {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
+}

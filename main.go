@@ -1,0 +1,126 @@
+// pqc-audit checks a computer, an SSH server or a website for cryptography
+// that quantum computers will break, following NSA's December 2026 call to
+// move to post-quantum cryptography (CNSA 2.0) now. It runs a local web UI.
+package main
+
+import (
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"log/slog"
+	"net"
+	"net/http"
+	"os"
+	"os/exec"
+	"os/signal"
+	"runtime"
+	"strconv"
+	"syscall"
+	"time"
+
+	"pqc-audit/internal/audit"
+	"pqc-audit/web"
+)
+
+var version = "dev"
+
+const defaultAddr = "127.0.0.1:7720"
+
+func main() {
+	addr := flag.String("addr", defaultAddr, "loopback address to listen on; another port is picked if this one is busy")
+	noBrowser := flag.Bool("no-browser", false, "don't open a browser; print the link instead (for SSH sessions)")
+	showVersion := flag.Bool("version", false, "print the version and exit")
+	flag.Usage = func() {
+		fmt.Fprintf(os.Stderr, "Usage: pqc-audit [flags]\n\nStarts the post-quantum audit and opens it in your browser.\nRun as root/administrator to also check sshd and every user's keys.\n\nFlags:\n")
+		flag.PrintDefaults()
+	}
+	flag.Parse()
+	if *showVersion {
+		fmt.Println("pqc-audit", version)
+		return
+	}
+	if err := run(*addr, *noBrowser); err != nil {
+		fmt.Fprintln(os.Stderr, "pqc-audit:", err)
+		os.Exit(1)
+	}
+}
+
+func run(addr string, noBrowser bool) error {
+	if !isLoopback(addr) {
+		return errors.New("-addr must be a loopback address (127.0.0.1, ::1 or localhost)")
+	}
+	log := slog.New(slog.NewTextHandler(os.Stderr, nil))
+	ln, err := net.Listen("tcp", addr)
+	if err != nil && addr == defaultAddr {
+		ln, err = net.Listen("tcp", "127.0.0.1:0")
+	}
+	if err != nil {
+		return err
+	}
+	port := ln.Addr().(*net.TCPAddr).Port
+	base := "http://127.0.0.1:" + strconv.Itoa(port) + "/"
+	if tcp := ln.Addr().(*net.TCPAddr); tcp.IP.To4() == nil {
+		base = "http://[::1]:" + strconv.Itoa(port) + "/"
+	}
+
+	srv := newServer(port, web.Static(), log)
+	hs := &http.Server{Handler: srv.handler(), ReadHeaderTimeout: 10 * time.Second}
+	errc := make(chan error, 1)
+	go func() { errc <- hs.Serve(ln) }()
+
+	fmt.Printf("pqc-audit %s is running at %s\n", version, base)
+	fmt.Printf("Your private link (keep it to yourself):\n\n  %s#token=%s\n\n", base, srv.token)
+	if !audit.IsAdmin() {
+		fmt.Println("Tip: run as root/administrator to also check sshd and every user's keys.")
+	}
+	fmt.Println("Press Ctrl+C to quit.")
+	if !noBrowser {
+		if err := openBrowser(base + "#boot=" + srv.bootCode); err != nil {
+			fmt.Println("Could not open a browser; open the link above yourself.")
+		}
+	}
+
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	select {
+	case err := <-errc:
+		return err
+	case <-ctx.Done():
+	}
+	shutdown, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	return hs.Shutdown(shutdown)
+}
+
+// openBrowser starts the OS's URL launcher directly, never through a shell.
+func openBrowser(url string) error {
+	var name string
+	var args []string
+	switch runtime.GOOS {
+	case "darwin":
+		name = "/usr/bin/open"
+	case "windows":
+		root := os.Getenv("SystemRoot")
+		if root == "" {
+			root = `C:\Windows`
+		}
+		name, args = root+`\System32\rundll32.exe`, []string{"url.dll,FileProtocolHandler"}
+	default:
+		for _, c := range []string{"xdg-open", "wslview"} {
+			if p, err := exec.LookPath(c); err == nil {
+				name = p
+				break
+			}
+		}
+		if name == "" {
+			return errors.New("no browser launcher found")
+		}
+	}
+	cmd := exec.Command(name, append(args, url)...)
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+	go func() { _ = cmd.Wait() }()
+	return nil
+}
