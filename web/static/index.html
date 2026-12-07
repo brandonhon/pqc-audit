@@ -35,20 +35,20 @@
       <p class="diff" id="diff" hidden></p>
       <p class="lede" id="lede">NSA has told owners of national security systems to move to post-quantum cryptography now, under CNSA 2.0.
         This audit checks SSH, TLS, certificates and signing keys against that guidance and tells you exactly what to change.</p>
-      <div class="download" id="download" hidden>
-        <button type="button" class="download-btn" id="download-btn" aria-haspopup="true" aria-expanded="false" aria-controls="download-menu">Download report<svg class="ico chev" aria-hidden="true"><use href="icons.svg#chevron"/></svg></button>
-        <div class="download-menu" id="download-menu" hidden>
-          <button type="button" data-format="pdf">PDF <span>to read or share</span></button>
-          <button type="button" data-format="csv">CSV <span>one row per place, for a spreadsheet</span></button>
-          <button type="button" data-format="json">JSON <span>everything, for other tools</span></button>
-        </div>
-      </div>
 
       <form id="scan-form" class="scan" novalidate>
         <label for="target" class="target-label" id="target-label" hidden>Addresses</label>
         <div class="target-row">
           <textarea id="target" name="target" rows="1" autocomplete="off" autocapitalize="off" spellcheck="false" hidden></textarea>
           <button type="submit" class="run" id="run">Run audit</button>
+          <div class="download" id="download" hidden>
+            <button type="button" class="download-btn" id="download-btn" aria-haspopup="true" aria-expanded="false" aria-controls="download-menu">Download report<svg class="ico chev" aria-hidden="true"><use href="icons.svg#chevron"/></svg></button>
+            <div class="download-menu" id="download-menu" hidden>
+              <button type="button" data-format="pdf">PDF <span>to read or share</span></button>
+              <button type="button" data-format="csv">CSV <span>one row per place, for a spreadsheet</span></button>
+              <button type="button" data-format="json">JSON <span>everything, for other tools</span></button>
+            </div>
+          </div>
         </div>
         <div class="target-tools" id="target-tools" hidden>
           <label class="linkish">Load a list from a file<input type="file" id="target-file" accept=".txt,.csv,.list,text/plain" hidden></label>
@@ -100,7 +100,11 @@
         <div id="site-view" hidden></div>
       </div>
       <aside class="checks" id="checks-panel" hidden>
-        <h2 id="checks-title">Checks</h2>
+        <div class="checks-head">
+          <h2 id="checks-title">Checks</h2>
+          <span class="checks-count" id="checks-count" aria-live="polite"></span>
+        </div>
+        <progress id="checks-bar" class="checks-bar" value="0" max="1" hidden></progress>
         <ol id="checks"></ol>
         <p class="elapsed" id="elapsed"></p>
         <button type="button" class="linkish" id="compare-sites" hidden>Compare sites side by side</button>

@@ -214,3 +214,25 @@ func TestWrapFitsWidth(t *testing.T) {
 		}
 	}
 }
+
+// The PDF counts issues the way the app does: the same problem on two
+// targets is one thing to fix.
+func TestPDFCountsMatchTheApp(t *testing.T) {
+	rep := New("test", "host")
+	for _, site := range []string{"a.example", "b.example"} {
+		rep.AddRun([]audit.Event{{Type: "start", Kind: "tls", Target: site},
+			{Type: "finding", Sev: audit.Fix, Title: "Weak key", Where: site},
+			{Type: "pass", Text: "ok " + site},
+			{Type: "done", Summary: &audit.Summary{Fix: 1, Pass: 1}}})
+	}
+	if c := issueCounts(rep); c.Fix != 1 || c.Pass != 2 {
+		t.Errorf("counts %+v", c)
+	}
+	if h, _ := verdict(rep); h != "1 thing to fix across 2 sites." {
+		t.Errorf("headline %q", h)
+	}
+	ps := priorities(rep, audit.Fix)
+	if len(ps) != 1 || ps[0].places != 2 || len(ps[0].targets) != 2 {
+		t.Errorf("priorities %+v", ps)
+	}
+}

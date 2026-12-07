@@ -153,11 +153,12 @@ h1 {
 .diff .fixed { color: var(--pass-text); }
 .lede { color: var(--muted); max-width: 56ch; margin: 0 0 1.5rem; text-wrap: pretty; }
 
-/* Download report: a menu under the summary it belongs to. */
-.download { position: relative; display: inline-block; margin: -.5rem 0 1.5rem; }
+/* Download report: a menu beside the Run button, shown after an audit. */
+.download { position: relative; display: inline-block; }
 .download-btn {
-  display: inline-flex; align-items: center; gap: .45rem; cursor: pointer; padding: .45rem .9rem;
-  border-radius: var(--radius-s); border: 1px solid var(--line); background: var(--surface); font-weight: 560;
+  display: inline-flex; align-items: center; gap: .45rem; cursor: pointer; padding: calc(.7rem - 1px) 1rem; /* the border makes up the rest, matching Run */
+  border-radius: var(--radius-s); border: 1px solid var(--line); background: var(--surface); font-weight: 600;
+  white-space: nowrap; line-height: inherit;
 }
 .download-btn:hover { border-color: var(--accent); }
 .download-btn .chev { transform: rotate(90deg); }
@@ -358,16 +359,41 @@ h1 {
 
 /* ---------- side panel ---------- */
 .checks { position: sticky; top: 1rem; }
-.checks ol { list-style: none; margin: 0; padding: 0; display: grid; gap: .1rem; }
-.checks li { display: grid; grid-template-columns: 18px 1fr; gap: .2rem .65rem; padding: .45rem 0; }
-.checks .st { width: 14px; height: 14px; margin-top: .3rem; border-radius: 50%; border: 2px solid var(--line); }
+/* One compact row per check: status, name, counts. Notes fold under it. */
+.checks-head { display: flex; align-items: baseline; justify-content: space-between; gap: .75rem; margin-bottom: .5rem; }
+.checks-head h2 { margin: 0; }
+.checks-count { font-size: var(--step--1); color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.checks-bar { display: block; width: 100%; height: 4px; margin: 0 0 .5rem; border: 0; border-radius: 2px; background: var(--dot); appearance: none; }
+.checks-bar::-webkit-progress-bar { background: var(--dot); border-radius: 2px; }
+.checks-bar::-webkit-progress-value { background: var(--accent); border-radius: 2px; transition: width .3s ease; }
+.checks-bar::-moz-progress-bar { background: var(--accent); border-radius: 2px; }
+.checks ol { list-style: none; margin: 0; padding: 0; display: grid; }
+.checks li {
+  display: grid; grid-template-columns: 16px minmax(0, 1fr) auto; align-items: center; gap: .1rem .6rem;
+  padding: .45rem 0; border-bottom: 1px solid var(--line);
+}
+.checks .st { width: 12px; height: 12px; border-radius: 50%; border: 2px solid var(--line); }
 .checks li.running .st { border-color: var(--accent); border-right-color: transparent; animation: spin .8s linear infinite; }
-.checks li.done .st { display: none; }
-.checks li .ico { margin-top: .3rem; font-size: 14px; }
+.checks .st.empty { border: 0; background: var(--dot); width: 10px; height: 10px; margin-left: 1px; }
+.checks li .ico { font-size: 14px; }
 .checks li.pending .name { color: var(--muted); }
-.checks .name { font-weight: 540; overflow-wrap: anywhere; }
-.checks .counts { grid-column: 2; font-size: var(--step--1); color: var(--muted); }
-.checks .note { grid-column: 2; font-size: var(--step--1); color: var(--muted); line-height: 1.4; margin-top: .15rem; overflow-wrap: anywhere; }
+.checks .name { font-size: .9rem; font-weight: 540; overflow-wrap: anywhere; line-height: 1.35; }
+.chips { display: flex; gap: .45rem; font-size: var(--step--1); font-variant-numeric: tabular-nums; }
+.chip { display: inline-flex; align-items: center; gap: .2rem; font-weight: 600; }
+.chip .ico { font-size: 11px !important; }
+.chips .none { color: var(--muted); }
+.notes-toggle, .failure, .row-notes { grid-column: 2 / 4; }
+.notes-toggle {
+  justify-self: start; display: inline-flex; align-items: center; gap: .25rem; padding: 0; border: 0; background: none;
+  font-size: var(--step--1); color: var(--muted); cursor: pointer;
+}
+.notes-toggle:hover { color: var(--ink); }
+.notes-toggle .chev { font-size: .6rem; transition: transform .2s ease; fill: none; stroke: none; }
+.notes-toggle[aria-expanded="true"] .chev { transform: rotate(90deg); }
+.checks li.skipped .notes-toggle { color: var(--review-text); }
+.row-notes { list-style: none; margin: .25rem 0 .1rem; padding: 0 0 0 .6rem; border-left: 2px solid var(--line); display: grid; gap: .3rem; }
+.row-notes li { display: block; padding: 0; border: 0; font-size: var(--step--1); color: var(--muted); line-height: 1.4; overflow-wrap: anywhere; }
+.failure { font-size: var(--step--1); color: var(--review-text); line-height: 1.4; overflow-wrap: anywhere; }
 .elapsed { font-size: var(--step--1); color: var(--muted); margin: .75rem 0; }
 @keyframes spin { to { transform: rotate(360deg); } }
 
@@ -386,8 +412,9 @@ h1 {
 @media (max-width: 560px) {
   .modes { order: 3; width: 100%; display: flex; }
   .modes button { flex: 1; padding: .4rem .3rem; }
-  .target-row { flex-direction: column; }
-  .run { width: 100%; }
+  .target-row { flex-direction: column; align-items: stretch; }
+  .run, .download, .download-btn { width: 100%; }
+  .download-btn { justify-content: center; }
   .tally { grid-template-columns: repeat(2, 1fr); }
 }
 

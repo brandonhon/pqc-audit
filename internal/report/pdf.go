@@ -1,234 +1,425 @@
 package report
 
 import (
-	"bytes"
 	"fmt"
 	"io"
+	"regexp"
+	"sort"
 	"strings"
 
 	"pqc-audit/internal/audit"
 )
 
-// A small PDF writer: Letter pages, the base fonts every reader has
-// (Helvetica, Helvetica-Bold, Courier), so nothing is embedded. Text is
-// encoded as WinAnsi; characters outside it print as "?".
+// The PDF report puts what matters first. Page 1 answers "how bad is it and
+// what do I do first": the verdict, the counts, anything the audit could
+// not see, and the must-fix issues in priority order. The full details
+// follow, then passed checks and notes as an appendix.
 
-const (
-	pageW, pageH = 612.0, 792.0 // US Letter, in points
-	margin       = 54.0
-	textW        = pageW - 2*margin
-)
-
-type pdfFont int
-
-const (
-	fRegular pdfFont = iota
-	fBold
-	fMono
-)
-
-var fontNames = [...]string{"F1", "F2", "F3"}
-
-type rgb [3]float64
-
+// Light theme colors: they print well.
 var (
-	inkColor   = rgb{0.11, 0.14, 0.19}
-	mutedColor = rgb{0.36, 0.40, 0.46}
-	sevColor   = map[audit.Severity]rgb{
-		audit.Fix:    {0.70, 0.15, 0.12},
-		audit.Review: {0.54, 0.35, 0.00},
-		audit.Plan:   {0.21, 0.32, 0.77},
-		audit.Pass:   {0.13, 0.44, 0.25},
-	}
+	cInk     = hex("#1C2430")
+	cMuted   = hex("#5B6676")
+	cLine    = hex("#D5DBE3")
+	cSurface = hex("#F4F6F9")
+	cCode    = hex("#ECEFF4")
+	cAccent  = hex("#3D4FD6")
+	cAmberBg = hex("#FFF6E5")
+	sevMark  = map[audit.Severity]rgb{audit.Fix: hex("#B3261E"), audit.Review: hex("#D99100"), audit.Plan: hex("#3E63DD"), audit.Pass: hex("#2F8F4E")}
+	sevText  = map[audit.Severity]rgb{audit.Fix: hex("#B3261E"), audit.Review: hex("#8A5A00"), audit.Plan: hex("#3651C4"), audit.Pass: hex("#22703F")}
 )
 
-// winAnsi maps the characters this report uses beyond Latin-1 to their
-// cp1252 codes.
-var winAnsi = map[rune]byte{
-	'€': 0x80, '‚': 0x82, '„': 0x84, '…': 0x85, '‘': 0x91, '’': 0x92, '“': 0x93, '”': 0x94,
-	'•': 0x95, '–': 0x96, '—': 0x97, '™': 0x99, '→': '>', '×': 0xD7,
+var sevIcon = map[audit.Severity]string{audit.Fix: "fix", audit.Review: "review", audit.Plan: "plan", audit.Pass: "pass"}
+
+// style is a text style: font, size and color.
+type style struct {
+	f     pdfFont
+	size  float64
+	color rgb
 }
 
-func encode(s string) []byte {
-	out := make([]byte, 0, len(s))
-	for _, r := range s {
-		switch {
-		case r >= 32 && r < 127, r >= 0xA0 && r <= 0xFF:
-			out = append(out, byte(r))
-		case winAnsi[r] != 0:
-			out = append(out, winAnsi[r])
-		case r == '\t':
-			out = append(out, ' ')
-		default:
-			out = append(out, '?')
-		}
-	}
-	return out
+func (s style) lead() float64 { return s.size * 1.38 }
+
+// decor is drawn behind each line of a block: a severity bar down the left
+// of a finding, a shaded box behind a command.
+type decor struct {
+	bar   *rgb    // bar color
+	barX  float64 // bar position
+	bg    *rgb    // background color
+	bgPad float64 // background padding beyond the text
+	boxX  float64 // with boxW: a fixed background box instead of padding
+	boxW  float64
+	hang  float64 // extra indent for wrapped lines, so list entries stand apart
 }
 
-// width of s in points.
-func width(f pdfFont, size float64, s string) float64 {
-	b := encode(s)
-	if f == fMono {
-		return float64(len(b)) * 0.6 * size
-	}
-	table := &helveticaWidths
-	if f == fBold {
-		table = &helveticaBoldWidths
-	}
-	total := 0
-	for _, c := range b {
-		if c >= 32 {
-			total += int(table[c-32])
-		}
-	}
-	return float64(total) * size / 1000
-}
-
-type pdfDoc struct {
-	pages [][]byte
-	cur   *bytes.Buffer
-	y     float64 // baseline of the next line, from the bottom
-}
-
-func (d *pdfDoc) newPage() {
-	if d.cur != nil {
-		d.pages = append(d.pages, d.cur.Bytes())
-	}
-	d.cur = &bytes.Buffer{}
-	d.y = pageH - margin
-}
-
-// need starts a new page if h points won't fit.
-func (d *pdfDoc) need(h float64) {
-	if d.y-h < margin+18 { // keep clear of the page number
-		d.newPage()
+// background draws the line's background, if it has one.
+func (d *pdfDoc) background(dc decor, x, w, lh float64) {
+	switch {
+	case dc.bg == nil:
+	case dc.boxW > 0:
+		d.rect(dc.boxX, d.y, dc.boxW, lh, *dc.bg)
+	default:
+		d.rect(x-dc.bgPad, d.y, w+2*dc.bgPad, lh, *dc.bg)
 	}
 }
 
-func pdfString(b []byte) string {
-	var s strings.Builder
-	s.WriteByte('(')
-	for _, c := range b {
-		if c == '(' || c == ')' || c == '\\' {
-			s.WriteByte('\\')
-		}
-		s.WriteByte(c)
-	}
-	s.WriteByte(')')
-	return s.String()
-}
-
-// text draws one line at x on the current baseline.
-func (d *pdfDoc) text(f pdfFont, size float64, c rgb, x float64, s string) {
-	fmt.Fprintf(d.cur, "BT /%s %.1f Tf %.3f %.3f %.3f rg %.2f %.2f Td %s Tj ET\n",
-		fontNames[f], size, c[0], c[1], c[2], x, d.y, pdfString(encode(s)))
-}
-
-// wrap splits s into lines that fit w. Words longer than a line (paths,
-// key fingerprints) are broken where they must be.
-func wrap(f pdfFont, size, w float64, s string) []string {
-	var lines []string
-	line := ""
-	for _, word := range strings.Fields(s) {
-		try := word
-		if line != "" {
-			try = line + " " + word
-		}
-		if width(f, size, try) <= w {
-			line = try
-			continue
-		}
-		if line != "" {
-			lines = append(lines, line)
-		}
-		for width(f, size, word) > w {
-			rs := []rune(word)
-			n := len(rs)
-			for n > 1 && width(f, size, string(rs[:n])) > w {
-				n--
-			}
-			lines = append(lines, string(rs[:n]))
-			word = string(rs[n:])
-		}
-		line = word
-	}
-	if line != "" || len(lines) == 0 {
-		lines = append(lines, line)
-	}
-	return lines
-}
-
-// para writes wrapped text at indent x and moves down.
-func (d *pdfDoc) para(f pdfFont, size float64, c rgb, x float64, s string) {
-	lh := size * 1.35
-	for _, l := range wrap(f, size, textW-(x-margin), s) {
+// lines writes s wrapped to w at x, one line at a time, so a block can
+// continue on the next page with its decoration intact.
+func (d *pdfDoc) lines(st style, x, w float64, s string, dc decor) {
+	for i, l := range wrap(st.f, st.size, w-dc.hang, s) {
+		lh := st.lead()
 		d.need(lh)
+		top := d.y
 		d.y -= lh
-		d.text(f, size, c, x, l)
+		d.background(dc, x, w, lh)
+		if dc.bar != nil {
+			d.rect(dc.barX, d.y, 3, lh, *dc.bar)
+		}
+		lx := x
+		if i > 0 {
+			lx += dc.hang
+		}
+		d.text(st.f, st.size, st.color, lx, top-lh+lh*0.3, l)
 	}
 }
 
-func (d *pdfDoc) gap(h float64) { d.y -= h }
+// space moves down, continuing a block's bar and box across the gap.
+func (d *pdfDoc) space(h float64, dc decor) {
+	if d.y-h >= margin+footerSpace {
+		if dc.boxW > 0 && dc.bg != nil {
+			d.rect(dc.boxX, d.y-h, dc.boxW, h, *dc.bg)
+		}
+		if dc.bar != nil {
+			d.rect(dc.barX, d.y-h, 3, h, *dc.bar)
+		}
+	}
+	d.gap(h)
+}
 
-// rule draws a hairline across the page.
-func (d *pdfDoc) rule() {
-	fmt.Fprintf(d.cur, "0.84 0.86 0.89 RG 0.5 w %.2f %.2f m %.2f %.2f l S\n", margin, d.y, pageW-margin, d.y)
+// coverageNote matches notes that say part of an audit was skipped.
+var coverageNote = regexp.MustCompile(`^(Not running as administrator|Could not read)`)
+
+// kindNoun names several targets of a kind.
+var kindNoun = map[string]string{"tls": "sites", "ssh": "SSH servers", "local": "computers"}
+
+// issueCounts counts distinct issues across targets, as the app does: the
+// same problem on four sites is one thing to fix. Passed checks are summed.
+func issueCounts(rep *Report) audit.Summary {
+	var t audit.Summary
+	seen := map[string]bool{}
+	for _, run := range rep.Runs {
+		t.Pass += run.Summary.Pass
+		for _, f := range run.Findings {
+			k := string(f.Severity) + "|" + f.Title
+			if seen[k] {
+				continue
+			}
+			seen[k] = true
+			switch f.Severity {
+			case audit.Fix:
+				t.Fix++
+			case audit.Review:
+				t.Review++
+			case audit.Plan:
+				t.Plan++
+			}
+		}
+	}
+	return t
+}
+
+// verdict is the report's headline, the same as the app's.
+func verdict(rep *Report) (string, string) {
+	t := issueCounts(rep)
+	name, on := "", "on"
+	if len(rep.Runs) == 1 {
+		name = rep.Runs[0].Target
+	} else {
+		name, on = fmt.Sprintf("%d %s", len(rep.Runs), kindNoun[rep.Runs[0].Kind]), "across"
+	}
+	complete := true
+	for _, r := range rep.Runs {
+		complete = complete && r.Complete
+	}
+	switch {
+	case !complete:
+		return "Partial results for " + name + ".", name
+	case t.Fix > 0:
+		return fmt.Sprintf("%d %s to fix %s %s.", t.Fix, plural(t.Fix, "thing", "things"), on, name), name
+	case t.Review > 0:
+		return fmt.Sprintf("Nothing urgent %s %s. %d to review.", on, name, t.Review), name
+	}
+	return name + " meets the guidance today.", name
+}
+
+func plural(n int, one, many string) string {
+	if n == 1 {
+		return one
+	}
+	return many
+}
+
+// priority is one issue in the "Fix these first" list, merged across targets.
+type priority struct {
+	f       *Finding
+	targets []string
+	places  int
+}
+
+// priorities orders the issues at sev: post-quantum key exchange first
+// (it is what recorded traffic depends on), then the widest reaching.
+func priorities(rep *Report, sev audit.Severity) []*priority {
+	byTitle := map[string]*priority{}
+	var out []*priority
+	for _, run := range rep.Runs {
+		for _, f := range run.Findings {
+			if f.Severity != sev {
+				continue
+			}
+			p := byTitle[f.Title]
+			if p == nil {
+				p = &priority{f: f}
+				byTitle[f.Title] = p
+				out = append(out, p)
+			}
+			p.targets = append(p.targets, run.Target)
+			p.places += len(f.Where)
+		}
+	}
+	pq := func(p *priority) bool { return strings.Contains(p.f.Title, "post-quantum key exchange") }
+	sort.SliceStable(out, func(i, j int) bool {
+		if pq(out[i]) != pq(out[j]) {
+			return pq(out[i])
+		}
+		if len(out[i].targets) != len(out[j].targets) {
+			return len(out[i].targets) > len(out[j].targets)
+		}
+		return out[i].places > out[j].places
+	})
+	return out
 }
 
 // PDF writes the report as a PDF document.
 func PDF(w io.Writer, rep *Report) error {
-	d := &pdfDoc{}
+	headline, name := verdict(rep)
+	d := &pdfDoc{footer: "PQC Audit report for " + name + ", " + rep.Generated.Format("2 January 2006")}
 	d.newPage()
+	d.summaryPage(rep, headline)
+	d.details(rep)
+	d.appendix(rep)
+	d.pages = append(d.pages, d.cur.Bytes())
+	return d.write(w, cMuted)
+}
 
-	d.y -= 20
-	d.text(fBold, 20, inkColor, margin, "Post-quantum audit report")
+// summaryPage is page 1.
+func (d *pdfDoc) summaryPage(rep *Report, headline string) {
+	// Brand bar.
+	top := d.y
+	d.mark(margin, top-18, 18, cAccent, sevMark[audit.Fix])
+	d.text(fBold, 12, cInk, margin+26, top-13.5, "PQC Audit")
+	label := "Post-quantum readiness report"
+	d.text(fRegular, 9, cMuted, pageW-margin-width(fRegular, 9, label), top-13.5, label)
+	d.y = top - 30
+	d.line(margin, d.y, pageW-margin, d.y, 0.6, cLine)
+	d.gap(30)
+
+	// Verdict and context.
+	d.lines(style{fBold, 24, cInk}, margin, textW, headline, decor{})
 	d.gap(4)
-	d.para(fRegular, 9.5, mutedColor, margin, fmt.Sprintf("Generated %s by %s %s on %s. Severities follow NSA's push to CNSA 2.0, with CNSA 1.0 as the interim floor.",
-		rep.Generated.Format("2006-01-02 15:04 UTC"), rep.Tool, rep.Version, rep.Host))
-	d.gap(14)
-
-	// Summary table.
-	cols := []float64{margin, margin + 250, margin + 315, margin + 395, margin + 470}
-	head := []string{"Target", "Must fix", "Should review", "Plan for later", "Passed"}
-	d.need(18)
-	d.y -= 12
-	for i, h := range head {
-		d.text(fBold, 9, mutedColor, cols[i], h)
+	var targets []string
+	for _, r := range rep.Runs {
+		targets = append(targets, r.TargetLabel())
 	}
-	d.gap(5)
-	d.rule()
+	when := rep.Generated.Local().Format("2 January 2006 at 15:04 MST")
+	by := fmt.Sprintf("%s %s", rep.Tool, rep.Version)
+	if len(rep.Runs) != 1 || rep.Runs[0].Kind != "local" {
+		by += " on " + rep.Host
+	}
+	d.lines(style{fRegular, 10, cMuted}, margin, textW,
+		fmt.Sprintf("Audited %s on %s with %s. Rated against NSA's CNSA 2.0 guidance, with CNSA 1.0 as the interim floor.",
+			strings.Join(targets, ", "), when, by), decor{})
+	d.gap(18)
+
+	// Four stat boxes.
+	t := issueCounts(rep)
+	const gapX, boxH = 10.0, 56.0
+	boxW := (textW - 3*gapX) / 4
+	d.need(boxH)
+	y := d.y - boxH
+	for i, s := range []struct {
+		sev   audit.Severity
+		n     int
+		label string
+	}{{audit.Fix, t.Fix, "Must fix"}, {audit.Review, t.Review, "Should review"}, {audit.Plan, t.Plan, "Plan for later"}, {audit.Pass, t.Pass, "Passed"}} {
+		x := margin + float64(i)*(boxW+gapX)
+		d.roundRect(x, y, boxW, boxH, 6, cSurface)
+		d.icon(sevIcon[s.sev], x+12, y+boxH-26, 11, sevMark[s.sev])
+		numColor := cInk
+		if s.n == 0 {
+			numColor = cMuted
+		}
+		d.text(fBold, 22, numColor, x+29, y+boxH-29, fmt.Sprint(s.n))
+		d.text(fRegular, 9, cMuted, x+12, y+12, s.label)
+	}
+	d.y = y
+	d.gap(20)
+
+	d.coverage(rep)
+	if len(rep.Runs) > 1 {
+		d.targetsTable(rep)
+		d.gap(22)
+	}
+
+	// What to do first.
+	first, sev := priorities(rep, audit.Fix), audit.Fix
+	heading := "Fix these first"
+	if len(first) == 0 {
+		first, sev, heading = priorities(rep, audit.Review), audit.Review, "Nothing must be fixed. Review these"
+	}
+	if len(first) > 0 {
+		d.need(60)
+		d.lines(style{fBold, 14, cInk}, margin, textW, heading, decor{})
+		d.gap(6)
+		for i, p := range first {
+			d.priorityItem(i+1, p, sev, len(rep.Runs) > 1)
+		}
+	}
+}
+
+// coverage is the "Partial audit" box: anything the audit could not see.
+func (d *pdfDoc) coverage(rep *Report) {
+	var items []string
+	seen := map[string]bool{}
 	for _, run := range rep.Runs {
-		s := run.Summary
-		d.need(16)
-		d.y -= 14
-		name := []rune(run.TargetLabel())
+		prefix := ""
+		if len(rep.Runs) > 1 {
+			prefix = run.Target + ": "
+		}
+		if !run.Complete {
+			items = append(items, prefix+"the audit was stopped before it finished.")
+		}
+		if run.Unreachable() {
+			items = append(items, prefix+"could not connect, so nothing was checked.")
+		}
+		for _, ch := range run.Checks {
+			for _, n := range ch.Notes {
+				if coverageNote.MatchString(n) && !seen[prefix+n] {
+					seen[prefix+n] = true
+					items = append(items, prefix+n)
+				}
+			}
+		}
+	}
+	if len(items) == 0 {
+		return
+	}
+	amber := sevMark[audit.Review]
+	dc := decor{bar: &amber, barX: margin, bg: &cAmberBg, boxX: margin, boxW: textW}
+	d.need(60)
+	d.space(9, dc)
+	d.lines(style{fBold, 10.5, cInk}, margin+16, textW-32, "Partial audit: some things could not be checked, so problems there would not show up here.", dc)
+	d.space(2, dc)
+	for _, it := range items {
+		d.lines(style{fRegular, 9.5, cMuted}, margin+16, textW-32, "•  "+it, dc)
+	}
+	d.space(9, dc)
+	d.gap(20)
+}
+
+// priorityItem is one numbered entry in "Fix these first".
+func (d *pdfDoc) priorityItem(n int, p *priority, sev audit.Severity, multi bool) {
+	d.need(46)
+	top := d.y
+	d.circle(margin+8, top-9, 8, sevMark[sev])
+	num := fmt.Sprint(n)
+	d.text(fBold, 9, rgb{1, 1, 1}, margin+8-width(fBold, 9, num)/2, top-12.2, num)
+	x, w := margin+24, textW-24
+	d.lines(style{fBold, 11, cInk}, x, w, p.f.Title, decor{})
+	where := fmt.Sprintf("%d %s", p.places, plural(p.places, "place", "places"))
+	if multi {
+		where += " on " + strings.Join(p.targets, ", ")
+	}
+	who := "you"
+	if l := whoLabel[p.f.Who]; l != "" {
+		who = l
+	}
+	d.lines(style{fRegular, 9, cMuted}, x, w, where+". Who can fix it: "+who+".", decor{})
+	if p.f.Why != "" {
+		d.lines(style{fRegular, 9.5, cInk}, x, w, p.f.Why, decor{})
+	}
+	d.gap(10)
+}
+
+// targetsTable lists several targets, worst first.
+func (d *pdfDoc) targetsTable(rep *Report) {
+	runs := append([]*Run{}, rep.Runs...)
+	sort.SliceStable(runs, func(i, j int) bool {
+		a, b := runs[i].Summary, runs[j].Summary
+		if a.Fix != b.Fix {
+			return a.Fix > b.Fix
+		}
+		return a.Review > b.Review
+	})
+	d.need(60)
+	d.lines(style{fBold, 14, cInk}, margin, textW, "Targets, worst first", decor{})
+	d.gap(6)
+	cols := []float64{margin, margin + 250, margin + 315, margin + 395, margin + 475}
+	d.need(20)
+	d.y -= 12
+	for i, h := range []string{"Target", "Must fix", "Should review", "Plan for later", "Passed"} {
+		d.text(fBold, 8.5, cMuted, cols[i], d.y, h)
+	}
+	d.gap(6)
+	d.line(margin, d.y, pageW-margin, d.y, 0.5, cLine)
+	for _, run := range runs {
+		d.need(18)
+		d.y -= 15
+		name := []rune(run.Target)
 		for width(fRegular, 10, string(name)) > 240 && len(name) > 4 {
 			name = append(name[:len(name)-4], '…')
 		}
-		d.text(fRegular, 10, inkColor, cols[0], string(name))
-		for i, n := range []int{s.Fix, s.Review, s.Plan, s.Pass} {
-			c := inkColor
-			if n > 0 && i < 3 {
-				c = sevColor[[]audit.Severity{audit.Fix, audit.Review, audit.Plan}[i]]
+		d.text(fRegular, 10, cInk, cols[0], d.y, string(name))
+		if run.Unreachable() {
+			d.text(fRegular, 9.5, sevText[audit.Review], cols[1], d.y, "Could not connect")
+		} else {
+			s := run.Summary
+			for i, v := range []int{s.Fix, s.Review, s.Plan, s.Pass} {
+				c := cMuted
+				if v > 0 {
+					c = sevText[[]audit.Severity{audit.Fix, audit.Review, audit.Plan, audit.Pass}[i]]
+				}
+				d.text(fBold, 10, c, cols[i+1], d.y, fmt.Sprint(v))
 			}
-			d.text(fBold, 10, c, cols[i+1], fmt.Sprint(n))
 		}
+		d.gap(5)
+		d.line(margin, d.y, pageW-margin, d.y, 0.3, cLine)
 	}
-	d.gap(6)
-	d.rule()
+}
 
+// details lists every finding, most urgent first.
+func (d *pdfDoc) details(rep *Report) {
+	// Page 1 stands alone when the summary fits on it; if the summary
+	// already ran over, the details follow on rather than leave a mostly
+	// empty page.
+	if len(d.pages) == 0 {
+		d.newPage()
+	} else {
+		d.gap(28)
+		d.need(160)
+	}
+	d.lines(style{fBold, 18, cInk}, margin, textW, "Details", decor{})
+	d.lines(style{fRegular, 9.5, cMuted}, margin, textW,
+		"Every finding, most urgent first: why it matters, who can fix it, everywhere it was found, and the exact change.", decor{})
 	for _, run := range rep.Runs {
-		d.gap(22)
-		d.need(40)
-		d.y -= 16
-		d.text(fBold, 15, inkColor, margin, run.TargetLabel())
-		d.gap(4)
-		if !run.Complete {
-			d.para(fBold, 9.5, sevColor[audit.Review], margin, "This audit was stopped before it finished.")
+		if len(rep.Runs) > 1 {
+			d.gap(16)
+			d.need(70)
+			d.lines(style{fBold, 15, cInk}, margin, textW, run.TargetLabel(), decor{})
+			d.line(margin, d.y-3, pageW-margin, d.y-3, 0.5, cLine)
+			d.gap(4)
 		}
 		if len(run.Findings) == 0 {
-			d.para(fRegular, 10, mutedColor, margin, "No findings.")
+			d.gap(6)
+			d.lines(style{fRegular, 10, cMuted}, margin, textW, "No findings.", decor{})
 		}
 		for _, sev := range []audit.Severity{audit.Fix, audit.Review, audit.Plan} {
 			first := true
@@ -237,114 +428,121 @@ func PDF(w io.Writer, rep *Report) error {
 					continue
 				}
 				if first {
-					d.gap(10)
-					d.need(30)
-					d.y -= 14
-					d.text(fBold, 12.5, sevColor[sev], margin, sevLabel[sev])
+					d.gap(16)
+					d.need(80)
+					top := d.y
+					d.icon(sevIcon[sev], margin, top-13, 11, sevMark[sev])
+					d.text(fBold, 13, sevText[sev], margin+17, top-12, sevLabel[sev])
+					d.y = top - 18
 					first = false
 				}
-				d.finding(f)
+				d.findingCard(f, sev)
 			}
+		}
+	}
+}
+
+// findingCard is one finding, with its severity bar down the left.
+func (d *pdfDoc) findingCard(f *Finding, sev audit.Severity) {
+	bar := sevMark[sev]
+	dc := decor{bar: &bar, barX: margin}
+	x, w := margin+14, textW-14
+	d.gap(10)
+	d.need(70) // don't strand a title at the bottom of a page
+	d.lines(style{fBold, 11, cInk}, x, w, f.Title, dc)
+	who := "You can fix it."
+	if l := whoLabel[f.Who]; l != "" {
+		who = "Who can fix it: " + l + "."
+	}
+	d.lines(style{fRegular, 8.5, cMuted}, x, w, fmt.Sprintf("%d %s. %s", len(f.Where), plural(len(f.Where), "place", "places"), who), dc)
+	if f.Why != "" {
+		d.space(2, dc)
+		d.lines(style{fRegular, 9.5, cInk}, x, w, f.Why, dc)
+	}
+	d.space(5, dc)
+	d.lines(style{fBold, 8, cMuted}, x, w, "WHERE", dc)
+	placeDc := dc
+	placeDc.hang = 12
+	for _, wh := range f.Where {
+		d.lines(style{fMono, 7.8, cInk}, x+8, w-8, wh, placeDc)
+	}
+	d.space(5, dc)
+	d.lines(style{fBold, 8, cMuted}, x, w, "HOW TO FIX", dc)
+	parts := fixParts(f.Fix)
+	codeSteps := 0
+	for _, p := range parts {
+		if p.code {
+			codeSteps++
+		}
+	}
+	step := 0
+	for i, p := range parts {
+		if p.code {
+			code := cCode
+			d.space(2, dc)
+			for _, l := range strings.Split(p.text, "\n") {
+				d.lines(style{fMono, 7.8, cInk}, x+14, w-22, l, decor{bar: &bar, barX: margin, bg: &code, bgPad: 6})
+			}
+			if i < len(parts)-1 {
+				d.space(4, dc)
+			}
+			continue
+		}
+		text := p.text
+		if codeSteps > 1 { // a real sequence of commands: number the steps
+			step++
+			text = fmt.Sprintf("%d. %s", step, text)
+		}
+		d.lines(style{fRegular, 9.5, cInk}, x, w, text, dc)
+	}
+}
+
+// appendix lists passed checks and notes for each target.
+func (d *pdfDoc) appendix(rep *Report) {
+	any := false
+	for _, run := range rep.Runs {
+		any = any || len(run.Passes) > 0 || len(run.Checks) > 0
+	}
+	if !any {
+		return
+	}
+	d.gap(24)
+	d.need(90)
+	d.lines(style{fBold, 18, cInk}, margin, textW, "Appendix: what was checked", decor{})
+	for _, run := range rep.Runs {
+		if len(rep.Runs) > 1 {
+			d.gap(10)
+			d.need(50)
+			d.lines(style{fBold, 12.5, cInk}, margin, textW, run.TargetLabel(), decor{})
 		}
 		if len(run.Passes) > 0 {
-			d.gap(10)
-			d.need(30)
-			d.y -= 14
-			d.text(fBold, 12.5, sevColor[audit.Pass], margin, fmt.Sprintf("Passed (%d)", len(run.Passes)))
-			d.gap(2)
+			d.gap(8)
+			d.need(40)
+			d.lines(style{fBold, 10.5, sevText[audit.Pass]}, margin, textW, fmt.Sprintf("Passed (%d)", len(run.Passes)), decor{})
 			for _, p := range run.Passes {
-				d.para(fRegular, 9, inkColor, margin+10, p.Text)
+				d.need(14)
+				d.icon("pass", margin+1, d.y-10, 7.5, sevMark[audit.Pass])
+				d.lines(style{fRegular, 8.8, cInk}, margin+14, textW-14, p.Text, decor{})
 			}
 		}
-		var notes []string
+		var notes []*CheckResult
 		for _, ch := range run.Checks {
-			for _, n := range ch.Notes {
-				notes = append(notes, ch.Title+": "+n)
+			if len(ch.Notes) > 0 {
+				notes = append(notes, ch)
 			}
 		}
 		if len(notes) > 0 {
 			d.gap(10)
-			d.need(30)
-			d.y -= 14
-			d.text(fBold, 12.5, inkColor, margin, "Notes")
-			d.gap(2)
-			for _, n := range notes {
-				d.para(fRegular, 9, mutedColor, margin+10, n)
+			d.need(40)
+			d.lines(style{fBold, 10.5, cInk}, margin, textW, "Notes by check", decor{})
+			for _, ch := range notes {
+				d.gap(3)
+				d.need(28)
+				d.lines(style{fBold, 8.8, cInk}, margin, textW, ch.Title, decor{})
+				for _, n := range ch.Notes {
+					d.lines(style{fRegular, 8.5, cMuted}, margin+10, textW-10, n, decor{})
+				}
 			}
 		}
 	}
-	d.pages = append(d.pages, d.cur.Bytes())
-	return d.write(w)
-}
-
-// finding writes one finding: title, why, who, places and the fix.
-func (d *pdfDoc) finding(f *Finding) {
-	d.gap(8)
-	d.need(48) // don't strand a title at the bottom of a page
-	d.para(fBold, 10.5, inkColor, margin, f.Title)
-	if f.Why != "" {
-		d.para(fRegular, 9.5, inkColor, margin, f.Why)
-	}
-	if l := whoLabel[f.Who]; l != "" {
-		d.para(fRegular, 9, mutedColor, margin, "Who can fix it: "+l)
-	}
-	d.gap(3)
-	d.need(26) // keep the label with its first line
-	d.para(fBold, 8.5, mutedColor, margin, "Where")
-	for _, wh := range f.Where {
-		d.para(fMono, 8, inkColor, margin+10, wh)
-	}
-	d.gap(3)
-	d.need(26) // keep the label with its first line
-	d.para(fBold, 8.5, mutedColor, margin, "How to fix")
-	for _, p := range fixParts(f.Fix) {
-		if p.code {
-			for _, l := range strings.Split(p.text, "\n") {
-				d.para(fMono, 8, inkColor, margin+10, l)
-			}
-		} else {
-			d.para(fRegular, 9.5, inkColor, margin, p.text)
-		}
-	}
-}
-
-// write serializes the pages, adding "Page n of N" to each.
-func (d *pdfDoc) write(w io.Writer) error {
-	var out bytes.Buffer
-	var offsets []int
-	obj := func(body string) {
-		offsets = append(offsets, out.Len())
-		fmt.Fprintf(&out, "%d 0 obj\n%s\nendobj\n", len(offsets), body)
-	}
-	out.WriteString("%PDF-1.4\n%\xe2\xe3\xcf\xd3\n")
-	n := len(d.pages)
-	// Objects: 1 catalog, 2 page tree, 3-5 fonts, then a page and its
-	// content stream for each page.
-	obj("<< /Type /Catalog /Pages 2 0 R >>")
-	kids := make([]string, n)
-	for i := range d.pages {
-		kids[i] = fmt.Sprintf("%d 0 R", 6+2*i)
-	}
-	obj(fmt.Sprintf("<< /Type /Pages /Kids [%s] /Count %d >>", strings.Join(kids, " "), n))
-	for _, base := range []string{"Helvetica", "Helvetica-Bold", "Courier"} {
-		obj(fmt.Sprintf("<< /Type /Font /Subtype /Type1 /BaseFont /%s /Encoding /WinAnsiEncoding >>", base))
-	}
-	for i, content := range d.pages {
-		var c bytes.Buffer
-		c.Write(content)
-		label := fmt.Sprintf("Page %d of %d", i+1, n)
-		fmt.Fprintf(&c, "BT /F1 8 Tf %.3f %.3f %.3f rg %.2f %.2f Td %s Tj ET\n",
-			mutedColor[0], mutedColor[1], mutedColor[2], pageW-margin-width(fRegular, 8, label), margin-20, pdfString(encode(label)))
-		obj(fmt.Sprintf("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 %.0f %.0f] /Resources << /Font << /F1 3 0 R /F2 4 0 R /F3 5 0 R >> >> /Contents %d 0 R >>",
-			pageW, pageH, 7+2*i))
-		obj(fmt.Sprintf("<< /Length %d >>\nstream\n%sendstream", c.Len(), c.String()))
-	}
-	xref := out.Len()
-	fmt.Fprintf(&out, "xref\n0 %d\n0000000000 65535 f \n", len(offsets)+1)
-	for _, o := range offsets {
-		fmt.Fprintf(&out, "%010d 00000 n \n", o)
-	}
-	fmt.Fprintf(&out, "trailer\n<< /Size %d /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n", len(offsets)+1, xref)
-	_, err := w.Write(out.Bytes())
-	return err
 }

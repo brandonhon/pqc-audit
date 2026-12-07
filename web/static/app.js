@@ -391,7 +391,9 @@ function startSession(targets) {
     checks: new Map(), // "i:checkId" or "i" (multi) -> row
     sections: {},
     started: performance.now(),
-    done: 0,
+    done: 0, // targets finished
+    total: 0, // checks in a single-target audit
+    checksDone: 0,
     current: "",
     site: null,
     coverage: new Set(), // notes about parts that were skipped
@@ -437,13 +439,15 @@ function startSession(targets) {
 
   $("#checks-panel").hidden = false;
   $("#elapsed").textContent = "";
+  $("#checks-count").textContent = "";
+  $("#checks-bar").hidden = true;
   $("#checks").replaceChildren();
   if (session.multi) {
     $("#checks-title").textContent = `${targets.length} ${MODES[kind].noun || "targets"}`;
     $("#checks").append(...targets.map((t, i) => {
-      const li = h("li", { class: "pending" }, h("span", { class: "st", "aria-hidden": "true" }), h("span", { class: "name", text: t }));
-      session.checks.set(String(i), { li, title: t, sevs: { fix: 0, review: 0, plan: 0, pass: 0 }, keys: new Set() });
-      return li;
+      const row = makeRow(t);
+      session.checks.set(String(i), row);
+      return row.li;
     }));
   }
   lattice.reset();
@@ -462,11 +466,37 @@ function onStart(i, ev) {
     return;
   }
   $("#checks-title").textContent = ev.target ? `Checking ${ev.target}` : "Checks";
+  session.total = ev.checks.length;
   $("#checks").replaceChildren(...ev.checks.map((c) => {
-    const li = h("li", { class: "pending" }, h("span", { class: "st", "aria-hidden": "true" }), h("span", { class: "name", text: c.title }));
-    session.checks.set(`${i}:${c.id}`, { li, title: c.title, sevs: { fix: 0, review: 0, plan: 0, pass: 0 }, keys: new Set() });
-    return li;
+    const row = makeRow(c.title);
+    session.checks.set(`${i}:${c.id}`, row);
+    return row.li;
   }));
+  updateProgress();
+}
+
+// makeRow builds a side-panel row: status, name and severity counts on one
+// line; notes (if any) fold under it behind an "N notes" toggle.
+function makeRow(title) {
+  const li = h("li", { class: "pending" },
+    h("span", { class: "st", "aria-hidden": "true" }), h("span", { class: "name", text: title }), h("span", { class: "chips" }));
+  return { li, title, sevs: { fix: 0, review: 0, plan: 0, pass: 0 }, keys: new Set(), notes: 0 };
+}
+
+function addRowNote(row, text) {
+  if (!row.noteList) {
+    row.noteList = h("ul", { class: "row-notes", hidden: true });
+    row.noteBtn = h("button", { type: "button", class: "notes-toggle", "aria-expanded": "false" });
+    row.noteBtn.addEventListener("click", () => {
+      const open = row.noteList.hidden;
+      row.noteList.hidden = !open;
+      row.noteBtn.setAttribute("aria-expanded", String(open));
+    });
+    row.li.append(row.noteBtn, row.noteList);
+  }
+  row.notes++;
+  row.noteList.append(h("li", { text }));
+  row.noteBtn.replaceChildren(`${row.notes} ${row.notes === 1 ? "note" : "notes"}`, icon("chevron"));
 }
 
 function rowFor(i, checkId) {
@@ -645,11 +675,14 @@ function addNote(i, ev) {
       "Some things could not be checked, so problems there would not show up here:",
       h("ul", {}, [...session.coverage].map((t) => h("li", { text: t })))));
     box.hidden = false;
-    return;
+    if (!session.multi) {
+      const row = rowFor(i, ev.check);
+      if (row) row.skipped = true;
+    }
   }
   if (session.multi) return; // per-check notes don't fit the per-target list
   const row = rowFor(i, ev.check);
-  if (row) row.li.append(h("span", { class: "note", text: ev.text }));
+  if (row) addRowNote(row, ev.text);
 }
 
 function worstOf(sevs) {
@@ -659,19 +692,27 @@ function worstOf(sevs) {
 // markDone sets a side-list row's icon and counts once its check or target
 // is finished, or says why it could not be checked.
 function markDone(row, failure) {
-  row.li.className = "done";
-  const st = row.li.querySelector(".st, .ico");
-  st.replaceWith(icon(failure ? "review" : worstOf(row.sevs)));
+  row.li.className = "done" + (row.skipped ? " skipped" : "");
+  const chips = row.li.querySelector(".chips");
+  const found = SEVS.filter((s) => row.sevs[s]);
+  const status = row.li.querySelector(".st, .ico");
+  // A check that found nothing at all gets a neutral mark, not a green check.
+  if (failure) status.replaceWith(icon("review"));
+  else if (found.length) status.replaceWith(icon(worstOf(row.sevs)));
+  else status.className = "st empty";
   if (failure) {
-    row.li.querySelector(".counts")?.remove();
-    row.li.querySelector(".name").after(h("span", { class: "counts", text: "Could not be checked: " + failure }));
+    chips.replaceChildren();
+    row.li.querySelector(".failure")?.remove();
+    row.li.append(h("span", { class: "failure", text: "Could not be checked: " + sentence(failure) }));
     return;
   }
-  const parts = SEVS.filter((s) => row.sevs[s]).map((s) => `${row.sevs[s]} ${LABEL[s].toLowerCase()}`);
-  row.li.querySelector(".counts")?.remove();
-  if (parts.length || !row.li.querySelector(".note")) {
-    row.li.querySelector(".name").after(h("span", { class: "counts", text: parts.length ? parts.join(", ") : "Nothing to report" }));
+  if (!found.length) {
+    chips.replaceChildren(h("span", { class: "none", text: "Nothing found" }));
+    return;
   }
+  chips.setAttribute("aria-label", found.map((s) => `${row.sevs[s]} ${LABEL[s].toLowerCase()}`).join(", "));
+  chips.setAttribute("role", "img");
+  chips.replaceChildren(...found.map((s) => h("span", { class: "chip" }, icon(s), String(row.sevs[s]))));
 }
 
 // checkState follows a check from running to done (single-target audits).
@@ -685,12 +726,26 @@ function checkState(i, ev) {
     updateHeadline();
   } else {
     markDone(row);
+    session.checksDone++;
+    updateProgress();
   }
+}
+
+// updateProgress shows how many checks (or targets) are done.
+function updateProgress() {
+  const done = session.multi ? session.done : session.checksDone;
+  const total = session.multi ? session.targets.length : session.total;
+  if (!total) return;
+  $("#checks-count").textContent = `${done} of ${total}`;
+  $("#checks-bar").value = done;
+  $("#checks-bar").max = total;
+  $("#checks-bar").hidden = done >= total;
 }
 
 // targetDone marks one target finished in a multi-target audit.
 function targetDone(i) {
   session.done++;
+  if (session.multi) updateProgress();
   if (session.multi) {
     const row = session.checks.get(String(i));
     if (row) markDone(row, session.failed.get(i));
@@ -715,7 +770,11 @@ function updateHeadline(summary, stopped) {
   if (!summary) {
     if (session.multi) hl.textContent = `Scanning ${Math.min(session.done + 1, session.targets.length)} of ${session.targets.length} ${MODES[session.kind].noun}…`;
     else hl.textContent = session.current ? `Checking ${session.current.toLowerCase()}…` : `Auditing ${name}…`;
-    lede.textContent = "Results appear below as each check finishes.";
+    const done = session.multi ? session.done : session.checksDone;
+    const total = session.multi ? session.targets.length : session.total;
+    lede.textContent = total
+      ? `${done} of ${total} ${session.multi ? MODES[session.kind].noun : "checks"} done. Results appear below as they come in.`
+      : "Results appear below as each check finishes.";
     return;
   }
   const { fix, review, plan } = summary;
@@ -939,7 +998,13 @@ function finish(stopped) {
   lattice.settle();
   for (const row of session.checks.values()) if (row.li.classList.contains("running")) row.li.className = "pending";
   const secs = ((performance.now() - session.started) / 1000).toFixed(1);
-  $("#elapsed").textContent = stopped ? `Stopped after ${secs}s` : `Finished in ${secs}s`;
+  const n = session.multi ? session.targets.length : session.total;
+  const what = `${n} ${session.multi ? MODES[session.kind].noun : n === 1 ? "check" : "checks"}`;
+  const skipped = [...session.checks.values()].filter((r) => r.skipped).length;
+  const failed = session.failed.size;
+  $("#elapsed").textContent = stopped ? `Stopped after ${secs}s.`
+    : `${what} in ${secs}s` + (failed ? `, ${failed} could not be checked.` : skipped ? `, ${skipped} partly skipped (see the notes).` : ".");
+  $("#checks-bar").hidden = true;
   updateHeadline(session.counts, stopped);
   if (!stopped) compareWithLast();
   const hasResults = session.runs.some((r) => r.length);
