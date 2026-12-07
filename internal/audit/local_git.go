@@ -210,6 +210,7 @@ func (e *sysEnv) checkGit(ctx context.Context, r *Reporter) {
 	repos, cut := findRepos(ctx, e.home, 6, 3000, 8*time.Second)
 	for _, gc := range repos {
 		repo := filepath.Dir(filepath.Dir(gc))
+		e.gitRepos = append(e.gitRepos, repo)
 		e.checkGitConfig(r, gc, repo, parseGitConfig(gc))
 	}
 	msg := fmt.Sprintf("Checked %d git repositories under %s.", len(repos), e.home)
@@ -280,6 +281,7 @@ func (e *sysEnv) checkGitRemotes(ctx context.Context, r *Reporter) {
 			r.Note("Could not reach " + where + ": " + res.err.Error())
 			continue
 		}
+		r.Asset(Asset{Kind: "protocol", Protocol: "ssh", Location: res.addr, Versions: []string{res.ki.banner}, KeyExchange: res.ki.kex, Ciphers: res.ki.ciphers})
 		checkKex(r, algScope{who: "git server", where: where,
 			howTo: "For a hosted service, ask the vendor about post-quantum SSH. For your own server, upgrade OpenSSH to 9.9+ and set in sshd_config:"},
 			strings.Join(res.ki.kex, ","))

@@ -44,6 +44,7 @@ func (e *sysEnv) checkGPG(ctx context.Context, r *Reporter) {
 				where += " (" + uid + ")"
 			}
 			where += ": " + p.k.String()
+			r.Asset(keyAsset(p.k, where, "gpg"))
 			switch {
 			case p.pq:
 				r.Pass(where + " is post-quantum")

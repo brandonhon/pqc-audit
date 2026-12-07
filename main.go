@@ -28,11 +28,18 @@ var version = "dev"
 const defaultAddr = "127.0.0.1:7720"
 
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == "scan" {
+		os.Exit(runScan(os.Args[2:], os.Stdin, os.Stdout, os.Stderr))
+	}
 	addr := flag.String("addr", defaultAddr, "loopback address to listen on; another port is picked if this one is busy")
 	noBrowser := flag.Bool("no-browser", false, "don't open a browser; print the link instead (for SSH sessions)")
 	showVersion := flag.Bool("version", false, "print the version and exit")
+	idleQuit := flag.Duration("idle-quit", 5*time.Minute, "quit this long after the last browser tab closed (0: never)")
 	flag.Usage = func() {
-		fmt.Fprintf(os.Stderr, "Usage: pqc-audit [flags]\n\nStarts the post-quantum audit and opens it in your browser.\nRun as root/administrator to also check sshd and every user's keys.\n\nFlags:\n")
+		fmt.Fprintf(os.Stderr, "Usage: pqc-audit [flags]\n       pqc-audit scan [flags] local | ssh HOST... | tls HOST...\n\n"+
+			"Starts the post-quantum audit and opens it in your browser, or with scan,\n"+
+			"runs it in the terminal and prints a report (pqc-audit scan -help).\n"+
+			"Run as root/administrator to also check sshd and every user's keys.\n\nFlags:\n")
 		flag.PrintDefaults()
 	}
 	flag.Parse()
@@ -40,13 +47,13 @@ func main() {
 		fmt.Println("pqc-audit", version)
 		return
 	}
-	if err := run(*addr, *noBrowser); err != nil {
+	if err := run(*addr, *noBrowser, *idleQuit); err != nil {
 		fmt.Fprintln(os.Stderr, "pqc-audit:", err)
 		os.Exit(1)
 	}
 }
 
-func run(addr string, noBrowser bool) error {
+func run(addr string, noBrowser bool, idleQuit time.Duration) error {
 	if !isLoopback(addr) {
 		return errors.New("-addr must be a loopback address (127.0.0.1, ::1 or localhost)")
 	}
@@ -92,14 +99,29 @@ func run(addr string, noBrowser bool) error {
 		}
 	}
 
-	select {
-	case err := <-errc:
-		return err
-	case <-ctx.Done():
+	// Open pages ping every 30 seconds. Once the last one has been gone
+	// for idleQuit, stop: closing the tab is how many people quit.
+	var idle <-chan time.Time
+	if idleQuit > 0 {
+		t := time.NewTicker(15 * time.Second)
+		defer t.Stop()
+		idle = t.C
 	}
-	shutdown, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-	defer cancel()
-	return hs.Shutdown(shutdown)
+	for {
+		select {
+		case err := <-errc:
+			return err
+		case <-ctx.Done():
+			shutdown, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+			defer cancel()
+			return hs.Shutdown(shutdown)
+		case now := <-idle:
+			if srv.idleFor(now) > idleQuit {
+				fmt.Println("No browser tab has been open for " + idleQuit.String() + ", so pqc-audit is quitting.")
+				quit()
+			}
+		}
+	}
 }
 
 // openBrowser starts the OS's URL launcher directly, never through a shell.

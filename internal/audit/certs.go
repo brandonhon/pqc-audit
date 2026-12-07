@@ -19,6 +19,7 @@ const (
 
 // reportCert rates a certificate's key, signature and validity.
 func reportCert(r *Reporter, c *x509.Certificate, where string) {
+	r.Asset(certAsset(c, where))
 	k := CryptoKeyInfo(c.PublicKey)
 	name := c.Subject.CommonName
 	if name == "" && len(c.DNSNames) > 0 {

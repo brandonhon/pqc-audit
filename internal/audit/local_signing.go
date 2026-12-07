@@ -92,6 +92,7 @@ func (e *sysEnv) checkPackageKeys(ctx context.Context, r *Reporter) {
 			}
 			seen[pk.fpr] = true
 			where := fmt.Sprintf("%s: %s (%s)", f, pk.uid, pk.k)
+			r.Asset(keyAsset(pk.k, where, "package-signing"))
 			switch pk.k.Rate() {
 			case Fix:
 				r.Review("Package signing keys below the CNSA 1.0 floor", where,
@@ -184,6 +185,9 @@ func (e *sysEnv) checkSecureBoot(ctx context.Context, r *Reporter) {
 	for _, c := range parseEFISignatureLists(db) {
 		k := CryptoKeyInfo(c.PublicKey)
 		where := fmt.Sprintf("UEFI db: %s (%s)", c.Subject.CommonName, k)
+		a := certAsset(c, where)
+		a.Use = "firmware"
+		r.Asset(a)
 		if k.Rate() == Fix {
 			r.Review("Firmware Secure Boot keys below the CNSA 1.0 floor", where,
 				"These certificates come from Microsoft and your hardware vendor. Install firmware and Secure Boot (db/dbx) updates\n"+
@@ -196,6 +200,9 @@ func (e *sysEnv) checkSecureBoot(ctx context.Context, r *Reporter) {
 	for _, c := range parseEFISignatureLists(mok) {
 		k := CryptoKeyInfo(c.PublicKey)
 		where := fmt.Sprintf("Machine Owner Key: %s (%s)", c.Subject.CommonName, k)
+		a := certAsset(c, where)
+		a.Use = "firmware"
+		r.Asset(a)
 		switch k.Rate() {
 		case Fix:
 			r.Fix("Weak Machine Owner Key (used to sign kernel modules)", where,

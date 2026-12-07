@@ -179,6 +179,8 @@ func SSHChecks(target string) ([]Check, string, error) {
 			s := scope
 			s.howTo = "On that server, upgrade OpenSSH to 9.9+ and set in sshd_config (for a hosted service, ask the vendor):"
 			checkKex(r, s, strings.Join(ki.kex, ","))
+			r.Asset(Asset{Kind: "protocol", Protocol: "ssh", Location: where, Versions: []string{ki.banner},
+				KeyExchange: ki.kex, Ciphers: append(append([]string{}, ki.ciphers...), ki.macs...)})
 		})},
 		{"ciphers", "Ciphers and MACs", server(func(_ context.Context, r *Reporter) {
 			checkCiphers(r, scope, strings.Join(ki.ciphers, ","))
@@ -212,6 +214,7 @@ func SSHChecks(target string) ([]Check, string, error) {
 					}
 				}
 				kw += " (" + k.String() + ")"
+				r.Asset(keyAsset(k, where, "ssh-host"))
 				switch k.Rate() {
 				case Fix:
 					fix := "On that server, remove this host key's HostKey line from sshd_config and reload sshd."

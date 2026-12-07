@@ -26,7 +26,8 @@ const (
 
 // Event is one line of the audit stream.
 type Event struct {
-	Type    string      `json:"type"` // start | check | finding | pass | note | done
+	Type    string      `json:"type"`           // start | check | finding | pass | note | asset | done
+	Kind    string      `json:"kind,omitempty"` // local | ssh | tls (type=start)
 	Check   string      `json:"check,omitempty"`
 	State   string      `json:"state,omitempty"` // running | done (type=check)
 	Sev     Severity    `json:"sev,omitempty"`
@@ -37,6 +38,7 @@ type Event struct {
 	Target  string      `json:"target,omitempty"`
 	Checks  []CheckInfo `json:"checks,omitempty"`
 	Summary *Summary    `json:"summary,omitempty"`
+	Asset   *Asset      `json:"asset,omitempty"`
 }
 
 type CheckInfo struct {
@@ -102,19 +104,30 @@ func (r *Reporter) Pass(text string) {
 	r.emit(Event{Type: "pass", Check: r.check, Text: text})
 }
 
+// Asset records a piece of cryptography that was found, whatever its
+// rating, for the inventory (CBOM) export. The UI doesn't show assets.
+func (r *Reporter) Asset(a Asset) {
+	k := "asset|" + a.Kind + "|" + a.Location + "|" + a.Algorithm + "|" + a.Subject
+	if r.seen[k] {
+		return
+	}
+	r.seen[k] = true
+	r.emit(Event{Type: "asset", Check: r.check, Asset: &a})
+}
+
 // Note is context that is neither a finding nor a pass, such as a skipped part.
 func (r *Reporter) Note(text string) {
 	r.emit(Event{Type: "note", Check: r.check, Text: text})
 }
 
 // Run runs checks in order, streaming events to emit, and returns the summary.
-func Run(ctx context.Context, target string, checks []Check, emit func(Event)) Summary {
+func Run(ctx context.Context, kind, target string, checks []Check, emit func(Event)) Summary {
 	start := time.Now()
 	infos := make([]CheckInfo, len(checks))
 	for i, c := range checks {
 		infos[i] = CheckInfo{c.ID, c.Title}
 	}
-	emit(Event{Type: "start", Target: target, Checks: infos})
+	emit(Event{Type: "start", Kind: kind, Target: target, Checks: infos})
 
 	r := &Reporter{emit: emit, seen: map[string]bool{}, groups: map[string]Severity{}}
 	for _, c := range checks {

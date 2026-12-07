@@ -382,3 +382,25 @@ func TestJavaSecurityProp(t *testing.T) {
 		t.Errorf("got %q", got)
 	}
 }
+
+func TestAgeAndSOPS(t *testing.T) {
+	home := t.TempDir()
+	writeFile(t, filepath.Join(home, ".config", "sops", "age", "keys.txt"),
+		"# created\nAGE-SECRET-KEY-1QQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQ\nAGE-SECRET-KEY-PQ-1QQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQ\n")
+	repo := filepath.Join(home, "repo")
+	writeFile(t, filepath.Join(repo, ".sops.yaml"), "creation_rules:\n  - age: >-\n      age1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq,\n      age1pq1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq\n")
+	e := &sysEnv{users: []userHome{{"me", home}}, gitRepos: []string{repo}}
+	var evs []Event
+	e.checkAge(context.Background(), reporter(&evs))
+	if !hasTitle(evs, Plan, "age keys that are not quantum-safe") || !hasTitle(evs, Review, "SOPS secrets encrypted to classical age keys") {
+		t.Errorf("got %v / %v", titles(evs, Plan), titles(evs, Review))
+	}
+	pq, counted := false, false
+	for _, ev := range evs {
+		pq = pq || (ev.Type == "pass" && strings.Contains(ev.Text, "Post-quantum age key"))
+		counted = counted || strings.Contains(ev.Where, "1 of 2 age recipients")
+	}
+	if !pq || !counted {
+		t.Errorf("PQ identity recognised %v, recipients counted %v: %+v", pq, counted, evs)
+	}
+}

@@ -34,6 +34,7 @@ type sysEnv struct {
 	extraKeys     []string            // IdentityFile keys outside ~/.ssh
 	seenKeys      map[string]bool     // fingerprints already rated
 	gitHosts      map[string][]string // ssh host alias from git remotes -> repos
+	gitRepos      []string            // repository folders found under the home folder
 
 	ssh, sshd, keygen, git, openssl, gpg string
 	recKex                               string // recommended KexAlgorithms this ssh supports

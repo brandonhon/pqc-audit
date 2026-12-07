@@ -29,7 +29,7 @@ import (
 func collect(t *testing.T, checks []Check) []Event {
 	t.Helper()
 	var evs []Event
-	Run(context.Background(), "test", checks, func(e Event) { evs = append(evs, e) })
+	Run(context.Background(), "local", "test", checks, func(e Event) { evs = append(evs, e) })
 	return evs
 }
 
@@ -317,7 +317,7 @@ func TestRunSummaryCountsDistinctFindings(t *testing.T) {
 	}}}
 	var sum Summary
 	var finds int
-	Run(context.Background(), "", checks, func(e Event) {
+	Run(context.Background(), "local", "", checks, func(e Event) {
 		if e.Type == "done" {
 			sum = *e.Summary
 		}

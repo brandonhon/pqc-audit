@@ -96,3 +96,36 @@ func TestQuitNeedsTokenAndStops(t *testing.T) {
 		t.Fatal("onQuit was not called")
 	}
 }
+
+func TestReportEndpoint(t *testing.T) {
+	s, h, host := testServer()
+	body := `{"runs":[[{"type":"start","kind":"tls","target":"a.example","checks":[]},` +
+		`{"type":"finding","sev":"fix","title":"Weak key","where":"a.example","fix":"Reissue."},` +
+		`{"type":"done","summary":{"fix":1,"review":0,"plan":0,"pass":0,"elapsed":"1s"}}]]}`
+	w := do(h, "POST", host, "/api/report?format=markdown", body, s.token)
+	if w.Code != http.StatusOK || !strings.Contains(w.Header().Get("Content-Disposition"), ".md") || !strings.Contains(w.Body.String(), "#### Weak key") {
+		t.Fatalf("markdown: %d %v\n%s", w.Code, w.Header(), w.Body)
+	}
+	if w := do(h, "POST", host, "/api/report?format=pdf", body, s.token); w.Code != http.StatusBadRequest {
+		t.Errorf("bad format: got %d", w.Code)
+	}
+	if w := do(h, "POST", host, "/api/report?format=json", `{"runs":[]}`, s.token); w.Code != http.StatusBadRequest {
+		t.Errorf("empty: got %d", w.Code)
+	}
+}
+
+func TestIdleFor(t *testing.T) {
+	s, h, host := testServer()
+	now := time.Now()
+	if s.idleFor(now.Add(time.Hour)) != 0 {
+		t.Error("idle before any page connected")
+	}
+	do(h, "POST", host, "/api/ping", "", s.token)
+	if d := s.idleFor(time.Now().Add(10 * time.Minute)); d < 9*time.Minute {
+		t.Errorf("idle %v after a ping 10 minutes ago", d)
+	}
+	s.active.Add(1)
+	if s.idleFor(time.Now().Add(time.Hour)) != 0 {
+		t.Error("idle while a scan runs")
+	}
+}

@@ -1,0 +1,77 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Test (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - run: go vet ./...
+      - name: Test
+        shell: bash
+        run: |
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            go test -count=1 ./...
+          else
+            go test -race -count=1 ./...
+          fi
+      # Runs the real local audit, so each platform's checks (certificate
+      # store, keychains, netstat/lsof, Secure Boot...) actually execute.
+      - name: Smoke-test the local audit
+        env:
+          PQC_SMOKE: "1"
+        run: go test -count=1 -run TestLocalAuditSmoke -v ./internal/audit
+      - name: Smoke-test the local audit as root
+        if: runner.os == 'Linux'
+        run: sudo env "PATH=$PATH" PQC_SMOKE=1 go test -count=1 -run TestLocalAuditSmoke -v ./internal/audit
+      - name: Command-line scan
+        shell: bash
+        run: |
+          set +e
+          go run . scan -format json local > report.json
+          code=$?
+          set -e
+          echo "exit status $code"
+          [ "$code" -le 3 ]
+          go run . scan -format cbom -o report.cdx.json local || true
+          test -s report.json && test -s report.cdx.json
+
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: golangci/golangci-lint-action@v8
+        with:
+          version: v2.11
+
+  build:
+    needs: [test, lint]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - run: make cross
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pqc-audit
+          path: dist/

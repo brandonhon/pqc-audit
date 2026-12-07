@@ -33,6 +33,7 @@ func LocalChecks(opts LocalOptions) []Check {
 		Check{"certs", "Certificates and keys on disk", with((*sysEnv).checkCertsOnDisk)},
 		Check{"signing", "Package and firmware signing", with((*sysEnv).checkSigning)},
 		Check{"gpg", "GPG keys", with((*sysEnv).checkGPG)},
+		Check{"age", "age and SOPS encryption keys", with((*sysEnv).checkAge)},
 		Check{"kerberos", "Kerberos", with((*sysEnv).checkKerberos)},
 	)
 }

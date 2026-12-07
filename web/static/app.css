@@ -115,10 +115,41 @@ h1 {
 
 .target-row { display: flex; gap: .5rem; }
 #target {
-  flex: 1; min-width: 0; padding: .7rem .9rem;
+  flex: 1; min-width: 0; padding: .7rem .9rem; resize: none; overflow-y: auto; max-height: 12rem;
   background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-s);
-  font-family: var(--mono); font-size: .95rem;
+  font-family: var(--mono); font-size: .95rem; line-height: 1.45;
 }
+.target-row { align-items: flex-start; }
+.target-tools { display: flex; flex-wrap: wrap; align-items: baseline; gap: .35rem 1rem; margin-top: .5rem; font-size: var(--step--1); }
+.linkish { color: var(--accent); cursor: pointer; font-weight: 560; }
+.linkish:focus-within { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
+.recent { color: var(--muted); display: flex; flex-wrap: wrap; gap: .25rem .5rem; align-items: baseline; }
+.recent button {
+  background: none; border: 0; padding: 0; cursor: pointer; color: var(--muted);
+  font: .8125rem var(--mono); text-decoration: underline; text-decoration-color: var(--line); text-underline-offset: 3px;
+}
+.recent button:hover { color: var(--ink); }
+.diff { margin: -.25rem 0 1rem; font-weight: 560; color: var(--ink); }
+.diff .new { color: var(--fix); }
+.diff .fixed { color: var(--pass); }
+.export {
+  display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; margin-bottom: 1.75rem;
+  font-size: var(--step--1); color: var(--muted);
+}
+.export button {
+  cursor: pointer; padding: .3rem .8rem; border-radius: 999px; font-weight: 560;
+  background: var(--surface); border: 1px solid var(--line); color: var(--ink);
+}
+.export button:hover { border-color: var(--accent); color: var(--accent); }
+.export button:disabled { opacity: .6; cursor: progress; }
+.where li.new-place::after {
+  content: "new"; margin-left: .5rem; padding: 0 .4rem; border-radius: 4px; font: 600 .6875rem var(--sans);
+  color: var(--fix); border: 1px solid color-mix(in srgb, var(--fix) 45%, transparent);
+}
+.sev-gone { --c: var(--pass); }
+.gone li { padding: .3rem 0 .3rem .9rem; border-left: 3px solid var(--pass); font-size: .9rem; overflow-wrap: anywhere; color: var(--muted); }
+.gone li strong { color: var(--ink); font-weight: 560; }
+.gone { list-style: none; margin: 0; padding: 0; display: grid; gap: .3rem; }
 #target:focus-visible { outline-offset: 0; border-color: var(--accent); }
 .run {
   border: 0; cursor: pointer; padding: .7rem 1.35rem; border-radius: var(--radius-s);

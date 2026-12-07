@@ -163,6 +163,7 @@ func (e *sysEnv) checkCertsOnDisk(ctx context.Context, r *Reporter) {
 			nKeys++
 			k := CryptoKeyInfo(pub)
 			where := f.path + " (" + k.String() + " private key)"
+			r.Asset(keyAsset(k, f.path, "private-key"))
 			switch k.Rate() {
 			case Fix:
 				r.Fix(weakKeyTitle, where, weakKeyFix)

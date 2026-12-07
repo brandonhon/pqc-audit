@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"crypto/rand"
 	"crypto/subtle"
 	"encoding/hex"
@@ -11,8 +12,11 @@ import (
 	"net/http"
 	"strconv"
 	"sync"
+	"sync/atomic"
+	"time"
 
 	"pqc-audit/internal/audit"
+	"pqc-audit/internal/report"
 )
 
 // server serves the UI and the audit API on loopback. The API needs a
@@ -26,6 +30,19 @@ type server struct {
 	mu       sync.Mutex
 	bootCode string // emptied once used
 	onQuit   func() // stops the program; set by main
+
+	lastSeen atomic.Int64 // unix nanos of the last API request from a page; 0 until one arrives
+	active   atomic.Int32 // scans in progress
+}
+
+// idleFor reports how long no page has been in touch, or 0 if no page has
+// connected yet or a scan is still running.
+func (s *server) idleFor(now time.Time) time.Duration {
+	last := s.lastSeen.Load()
+	if last == 0 || s.active.Load() > 0 {
+		return 0
+	}
+	return now.Sub(time.Unix(0, last))
 }
 
 func randHex(n int) string {
@@ -45,6 +62,8 @@ func (s *server) handler() http.Handler {
 	mux.Handle("GET /api/info", s.auth(http.HandlerFunc(s.info)))
 	mux.Handle("POST /api/scan", s.auth(http.HandlerFunc(s.scan)))
 	mux.Handle("POST /api/quit", s.auth(http.HandlerFunc(s.quit)))
+	mux.Handle("POST /api/ping", s.auth(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) })))
+	mux.Handle("POST /api/report", s.auth(http.HandlerFunc(s.report)))
 	return s.hostCheck(securityHeaders(mux))
 }
 
@@ -81,6 +100,7 @@ func (s *server) auth(next http.Handler) http.Handler {
 			writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "This page's access has expired. Open the link printed in the terminal."})
 			return
 		}
+		s.lastSeen.Store(time.Now().UnixNano())
 		next.ServeHTTP(w, r)
 	})
 }
@@ -151,18 +171,58 @@ func (s *server) scan(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.log.Info("scan started", "kind", req.Kind, "target", target)
+	s.active.Add(1)
+	defer func() {
+		s.active.Add(-1)
+		s.lastSeen.Store(time.Now().UnixNano())
+	}()
 
 	w.Header().Set("Content-Type", "application/x-ndjson")
 	w.WriteHeader(http.StatusOK)
 	flusher, _ := w.(http.Flusher)
 	enc := json.NewEncoder(w)
-	sum := audit.Run(r.Context(), target, checks, func(e audit.Event) {
+	sum := audit.Run(r.Context(), req.Kind, target, checks, func(e audit.Event) {
 		_ = enc.Encode(e)
 		if flusher != nil {
 			flusher.Flush()
 		}
 	})
 	s.log.Info("scan finished", "kind", req.Kind, "target", target, "fix", sum.Fix, "review", sum.Review, "plan", sum.Plan, "elapsed", sum.Elapsed)
+}
+
+// report renders the events of one or more scans the page ran as a
+// downloadable report.
+func (s *server) report(w http.ResponseWriter, r *http.Request) {
+	format := r.URL.Query().Get("format")
+	ext := map[string]string{"markdown": "md", "json": "json", "cbom": "cdx.json"}[format]
+	if ext == "" {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "format must be markdown, json or cbom"})
+		return
+	}
+	var req struct {
+		Runs [][]audit.Event `json:"runs"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<20)).Decode(&req); err != nil || len(req.Runs) == 0 {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "no results to export"})
+		return
+	}
+	rep := report.New(version, audit.LocalHostInfo().Hostname)
+	for _, run := range req.Runs {
+		rep.AddRun(run)
+	}
+	var buf bytes.Buffer
+	if err := report.Write(&buf, rep, format, report.TextOptions{}); err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		return
+	}
+	name := "pqc-audit-" + rep.Generated.Format("20060102-1504") + "." + ext
+	ctype := map[string]string{"md": "text/markdown; charset=utf-8"}[ext]
+	if ctype == "" {
+		ctype = "application/json"
+	}
+	w.Header().Set("Content-Type", ctype)
+	w.Header().Set("Content-Disposition", `attachment; filename="`+name+`"`)
+	_, _ = w.Write(buf.Bytes())
 }
 
 type kindError struct{}

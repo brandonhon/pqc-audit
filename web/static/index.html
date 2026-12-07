@@ -31,6 +31,7 @@
   <section class="hero">
     <div class="intro">
       <h1 id="headline">Find the cryptography a quantum computer will break.</h1>
+      <p class="diff" id="diff" hidden></p>
       <p class="lede" id="lede">NSA has told owners of national security systems to move to post-quantum cryptography now, under CNSA 2.0.
         This audit checks SSH, TLS, certificates and signing keys against that guidance and tells you exactly what to change.</p>
 
@@ -41,10 +42,13 @@
           <button type="button" role="radio" data-kind="tls" aria-checked="false">Website</button>
         </div>
         <div class="target-row">
-          <label for="target" class="sr-only" id="target-label">Address</label>
-          <input id="target" name="target" autocomplete="off" autocapitalize="off" spellcheck="false" list="recent" hidden>
-          <datalist id="recent"></datalist>
+          <label for="target" class="sr-only" id="target-label">Addresses</label>
+          <textarea id="target" name="target" rows="1" autocomplete="off" autocapitalize="off" spellcheck="false" hidden></textarea>
           <button type="submit" class="run" id="run">Run audit</button>
+        </div>
+        <div class="target-tools" id="target-tools" hidden>
+          <label class="linkish">Load a list from a file<input type="file" id="target-file" accept=".txt,.csv,.list,text/plain" hidden></label>
+          <span class="recent" id="recent"></span>
         </div>
         <label class="option" id="git-remotes-option">
           <input type="checkbox" id="git-remotes">
@@ -74,6 +78,12 @@
           <div class="sev-plan"><dt>Plan for later</dt><dd>Fine today, but quantum-vulnerable. Put it on your migration list.</dd></div>
           <div class="sev-pass"><dt>Passed</dt><dd>Meets the guidance.</dd></div>
         </dl>
+      </div>
+      <div class="export" id="export" hidden>
+        <span>Download the report:</span>
+        <button type="button" data-format="markdown">Markdown</button>
+        <button type="button" data-format="json">JSON</button>
+        <button type="button" data-format="cbom" title="CycloneDX 1.6 cryptography bill of materials">CBOM</button>
       </div>
       <div id="groups"></div>
     </div>

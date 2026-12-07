@@ -170,6 +170,7 @@ func (e *sysEnv) keyFixText(ctx string) (string, string) {
 }
 
 func (e *sysEnv) reportKey(r *Reporter, ctx, where string, k KeyInfo) {
+	r.Asset(keyAsset(k, where, map[string]string{"user": "ssh", "authkeys": "ssh-login", "host": "ssh-host", "signing": "git-signing", "ca": "ssh-ca"}[ctx]))
 	switch k.Rate() {
 	case Fix:
 		title, fix := e.keyFixText(ctx)

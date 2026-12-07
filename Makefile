@@ -5,7 +5,7 @@ DIST    := dist
 PLATFORMS := linux/amd64 linux/arm64 darwin/amd64 darwin/arm64 windows/amd64 windows/arm64
 
 .DEFAULT_GOAL := help
-.PHONY: help build run run-headless test cover lint fmt cross clean
+.PHONY: help build run run-headless test smoke cover lint fmt cross clean
 
 help: ## Show this help
 	@awk 'BEGIN {FS = ":.*## "; printf "Usage: make <target>\n\nTargets:\n"} /^[a-zA-Z_-]+:.*## / {printf "  \033[36m%-14s\033[0m %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -21,6 +21,9 @@ run-headless: build ## Build and start without a browser (prints the private lin
 
 test: ## Run the tests with the race detector
 	go test -race -count=1 ./...
+
+smoke: ## Run the real local audit on this machine as a test (fails if a check crashes)
+	PQC_SMOKE=1 go test -count=1 -run TestLocalAuditSmoke -v ./internal/audit
 
 cover: ## Run the tests and print coverage per package
 	go test -count=1 -cover ./...

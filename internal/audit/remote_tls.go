@@ -13,6 +13,7 @@ import (
 type tlsTarget struct {
 	host, addr string
 	timeout    time.Duration
+	starttls   string // smtp, imap, pop3, ftp, postgres, ldap; empty for direct TLS
 }
 
 // handshake connects with cfg and returns the negotiated state.
@@ -26,15 +27,35 @@ func (t tlsTarget) handshake(ctx context.Context, cfg *tls.Config) (*tls.Connect
 	if timeout == 0 {
 		timeout = dialTimeout
 	}
-	d := tls.Dialer{NetDialer: &net.Dialer{Timeout: timeout}, Config: cfg}
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	c, err := d.DialContext(ctx, "tcp", t.addr)
+	if t.starttls == "" {
+		d := tls.Dialer{NetDialer: &net.Dialer{Timeout: timeout}, Config: cfg}
+		c, err := d.DialContext(ctx, "tcp", t.addr)
+		if err != nil {
+			return nil, err
+		}
+		defer func() { _ = c.Close() }()
+		st := c.(*tls.Conn).ConnectionState()
+		return &st, nil
+	}
+	d := net.Dialer{Timeout: timeout}
+	raw, err := d.DialContext(ctx, "tcp", t.addr)
 	if err != nil {
 		return nil, err
 	}
-	defer func() { _ = c.Close() }()
-	st := c.(*tls.Conn).ConnectionState()
+	defer func() { _ = raw.Close() }()
+	if dl, ok := ctx.Deadline(); ok {
+		_ = raw.SetDeadline(dl)
+	}
+	if err := startTLS(raw, t.starttls); err != nil {
+		return nil, err
+	}
+	c := tls.Client(raw, cfg)
+	if err := c.HandshakeContext(ctx); err != nil {
+		return nil, err
+	}
+	st := c.ConnectionState()
 	return &st, nil
 }
 
@@ -68,6 +89,18 @@ type tlsProbe struct {
 	t     tlsTarget
 	where string
 	base  *tls.ConnectionState // the first handshake; nil if it failed
+
+	versionsSeen, groupsSeen []string // for the inventory
+}
+
+// asset records what the server offered, for the inventory export.
+func (p *tlsProbe) asset(r *Reporter) {
+	kx := p.groupsSeen
+	if len(kx) == 0 {
+		kx = []string{p.base.CurveID.String()}
+	}
+	r.Asset(Asset{Kind: "protocol", Protocol: "tls", Location: p.where, Versions: p.versionsSeen,
+		KeyExchange: kx, Ciphers: []string{tls.CipherSuiteName(p.base.CipherSuite)}})
 }
 
 func (p *tlsProbe) connect(ctx context.Context) error {
@@ -81,6 +114,7 @@ func (p *tlsProbe) versions(ctx context.Context, r *Reporter) {
 	for _, v := range []uint16{tls.VersionTLS13, tls.VersionTLS12, tls.VersionTLS11, tls.VersionTLS10} {
 		if _, err := p.t.handshake(ctx, versionOnly(v)); err == nil {
 			supports[v] = true
+			p.versionsSeen = append(p.versionsSeen, tls.VersionName(v))
 		}
 	}
 	var old []string
@@ -114,6 +148,7 @@ func (p *tlsProbe) pq(ctx context.Context, r *Reporter) {
 		if err == nil && st.CurveID == g {
 			ok[g] = true
 			have = append(have, g.String())
+			p.groupsSeen = append(p.groupsSeen, g.String())
 		}
 	}
 	switch {
@@ -165,6 +200,7 @@ func (p *tlsProbe) cert(r *Reporter, verify bool) {
 		r.Review("Server sent no certificate", p.where, "Check the server's TLS setup.")
 		return
 	}
+	p.asset(r)
 	leaf := p.base.PeerCertificates[0]
 	reportCert(r, leaf, p.where)
 	if verify {
@@ -187,16 +223,14 @@ func (p *tlsProbe) cert(r *Reporter, verify bool) {
 	}
 }
 
-// TLSChecks probes a remote TLS server (a website, by default on port 443).
+// TLSChecks probes a remote TLS server: a website (port 443 by default),
+// or a STARTTLS service given as smtp://, imap://, postgres:// and so on.
 func TLSChecks(target string) ([]Check, string, error) {
-	host, port, err := ParseTarget(target, "443")
+	host, port, proto, err := tlsTargetFrom(target)
 	if err != nil {
 		return nil, "", err
 	}
-	p := &tlsProbe{t: tlsTarget{host: host, addr: net.JoinHostPort(host, port)}, where: net.JoinHostPort(host, port)}
-	if port == "443" {
-		p.where = host
-	}
+	p := &tlsProbe{t: tlsTarget{host: host, addr: net.JoinHostPort(host, port), starttls: proto}, where: displayTarget(host, port, proto)}
 	needConn := func(f func(context.Context, *Reporter)) func(context.Context, *Reporter) {
 		return func(ctx context.Context, r *Reporter) {
 			if p.base == nil {
@@ -210,7 +244,8 @@ func TLSChecks(target string) ([]Check, string, error) {
 		{"connect", "Connect", func(ctx context.Context, r *Reporter) {
 			if err := p.connect(ctx); err != nil {
 				r.Review("Could not connect over TLS", p.where+" ("+err.Error()+")",
-					"Check the address and port. The scan needs a TLS service, such as a website on port 443.")
+					"Check the address and port. The scan needs a TLS service: a website on port 443, or a mail or database server\n"+
+						"given as smtp://, imap://, pop3://, ftp://, postgres:// or ldap://.")
 				return
 			}
 			r.Note(fmt.Sprintf("Connected with %s, %s, %s.", tls.VersionName(p.base.Version), p.base.CurveID, tls.CipherSuiteName(p.base.CipherSuite)))
