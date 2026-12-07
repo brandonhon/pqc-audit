@@ -19,6 +19,7 @@ type LocalOptions struct {
 	SelfPort   int  // this program's own port, skipped when probing local services
 }
 
+// userHome is a user and their home folder.
 type userHome struct{ name, home string }
 
 // sysEnv is what the local checks need to know about this machine.
@@ -90,6 +91,8 @@ func IsAdmin() bool {
 	return os.Geteuid() == 0
 }
 
+// newSysEnv gathers what the local checks need: who is running the audit
+// (the real user under sudo), which tools exist, and what ssh supports.
 func newSysEnv(ctx context.Context, opts LocalOptions) *sysEnv {
 	e := &sysEnv{opts: opts, admin: IsAdmin(), sshConfDir: "/etc/ssh",
 		keyUses: map[string][]string{}, seenKeys: map[string]bool{}, gitHosts: map[string][]string{}}
@@ -141,6 +144,7 @@ func newSysEnv(ctx context.Context, opts LocalOptions) *sysEnv {
 	return e
 }
 
+// allUsers lists every user with a home folder, the current one first.
 func allUsers(selfName, selfHome string) []userHome {
 	seen := map[string]bool{}
 	var users []userHome
@@ -253,6 +257,7 @@ type HostInfo struct {
 	Admin    bool   `json:"admin"`
 }
 
+// LocalHostInfo describes this machine: name, OS and whether this is an admin run.
 func LocalHostInfo() HostInfo {
 	h := HostInfo{OS: runtime.GOOS + "/" + runtime.GOARCH, Admin: IsAdmin()}
 	h.Hostname, _ = os.Hostname()

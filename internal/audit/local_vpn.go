@@ -17,11 +17,13 @@ import (
 // WireGuard
 // ---------------------------------------------------------------------------
 
+// wgPSKTitle and wgPSKFix describe a WireGuard peer without a preshared key.
 const wgPSKTitle = "WireGuard peer without a preshared key (no post-quantum protection)"
 const wgPSKFix = "Add a preshared key to each peer: it mixes in a secret a quantum computer can't recover. Make one per peer and use it on both ends:\n" +
 	"    wg genpsk\n" +
 	"    PresharedKey = <the output>   (in that peer's [Peer] section, on both sides)"
 
+// wgPeer is one [Peer] from a WireGuard config.
 type wgPeer struct {
 	label  string
 	line   int
@@ -71,6 +73,7 @@ func parseWGConf(data string, nm bool) []wgPeer {
 	return peers
 }
 
+// short trims a long key to something readable.
 func short(s string) string {
 	if len(s) > 12 {
 		return s[:12] + "…"
@@ -78,6 +81,8 @@ func short(s string) string {
 	return s
 }
 
+// checkWireGuard checks every WireGuard peer for a preshared key, the only
+// post-quantum protection WireGuard has. It returns how many configs it read.
 func (e *sysEnv) checkWireGuard(r *Reporter) int {
 	var files []string
 	for _, g := range []string{"/etc/wireguard/*.conf", "/usr/local/etc/wireguard/*.conf", "/opt/homebrew/etc/wireguard/*.conf"} {
@@ -174,6 +179,7 @@ func checkIPsecProposals(r *Reporter, where, val string, ike bool) {
 	}
 }
 
+// dedupe drops repeats, keeping order.
 func dedupe(s []string) []string {
 	seen := map[string]bool{}
 	var out []string
@@ -186,6 +192,8 @@ func dedupe(s []string) []string {
 	return out
 }
 
+// checkIPsec reads strongSwan and Libreswan configs. It returns how many
+// configs with connections it found.
 func (e *sysEnv) checkIPsec(ctx context.Context, r *Reporter) int {
 	roots := []string{
 		"/etc/swanctl", "/etc/strongswan/swanctl", "/usr/local/etc/swanctl",
@@ -238,8 +246,10 @@ func (e *sysEnv) checkIPsec(ctx context.Context, r *Reporter) int {
 // OpenVPN
 // ---------------------------------------------------------------------------
 
+// inlineCert finds a certificate embedded in an .ovpn file.
 var inlineCert = regexp.MustCompile(`(?s)<cert>(.*?)</cert>`)
 
+// checkOpenVPN reads OpenVPN configs and returns how many it read.
 func (e *sysEnv) checkOpenVPN(ctx context.Context, r *Reporter) int {
 	roots := []string{"/etc/openvpn", "/usr/local/etc/openvpn", "/opt/homebrew/etc/openvpn",
 		`C:\Program Files\OpenVPN\config`, filepath.Join(e.home, "OpenVPN", "config")}
@@ -263,6 +273,7 @@ func (e *sysEnv) checkOpenVPN(ctx context.Context, r *Reporter) int {
 	return n
 }
 
+// scanOpenVPN rates one OpenVPN config.
 func (e *sysEnv) scanOpenVPN(r *Reporter, path, text string) {
 	for i, l := range strings.Split(text, "\n") {
 		f := strings.Fields(l)
@@ -319,6 +330,7 @@ func (e *sysEnv) scanOpenVPN(r *Reporter, path, text string) {
 	}
 }
 
+// addVPNCert rates a certificate file named in an OpenVPN config.
 func addVPNCert(r *Reporter, conf, p string) {
 	p = strings.Trim(p, `"'`)
 	if p == "" || p == "[inline]" {
@@ -330,6 +342,7 @@ func addVPNCert(r *Reporter, conf, p string) {
 	checkCertFile(r, p)
 }
 
+// checkVPN is the "VPN and IPsec" check.
 func (e *sysEnv) checkVPN(ctx context.Context, r *Reporter) {
 	wg := e.checkWireGuard(r)
 	ipsec := e.checkIPsec(ctx, r)

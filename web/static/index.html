@@ -18,7 +18,6 @@
     <button type="button" role="radio" data-kind="tls" aria-checked="false">Websites</button>
   </div>
   <div class="bar-end">
-    <div class="host" id="host" aria-live="polite"></div>
     <div class="theme" role="group" aria-label="Color theme">
       <button type="button" data-set-theme="dark" aria-pressed="true"><svg class="ico" aria-hidden="true"><use href="icons.svg#moon"/></svg>Dark</button>
       <button type="button" data-set-theme="light" aria-pressed="false"><svg class="ico" aria-hidden="true"><use href="icons.svg#sun"/></svg>Light</button>
@@ -36,6 +35,14 @@
       <p class="diff" id="diff" hidden></p>
       <p class="lede" id="lede">NSA has told owners of national security systems to move to post-quantum cryptography now, under CNSA 2.0.
         This audit checks SSH, TLS, certificates and signing keys against that guidance and tells you exactly what to change.</p>
+      <div class="download" id="download" hidden>
+        <button type="button" class="download-btn" id="download-btn" aria-haspopup="true" aria-expanded="false" aria-controls="download-menu">Download report<svg class="ico chev" aria-hidden="true"><use href="icons.svg#chevron"/></svg></button>
+        <div class="download-menu" id="download-menu" hidden>
+          <button type="button" data-format="pdf">PDF <span>to read or share</span></button>
+          <button type="button" data-format="csv">CSV <span>one row per place, for a spreadsheet</span></button>
+          <button type="button" data-format="json">JSON <span>everything, for other tools</span></button>
+        </div>
+      </div>
 
       <form id="scan-form" class="scan" novalidate>
         <label for="target" class="target-label" id="target-label" hidden>Addresses</label>
@@ -51,6 +58,7 @@
           <input type="checkbox" id="git-remotes">
           Also check git servers (connects to the SSH servers your repositories push to)
         </label>
+        <p class="machine" id="machine" hidden></p>
         <p class="hint" id="hint"></p>
         <p class="error" id="form-error" role="alert" hidden></p>
       </form>
@@ -66,25 +74,18 @@
   </section>
 
   <section class="results" id="results">
-    <div class="toolbar" id="toolbar" hidden>
-      <div class="view" id="view-toggle" role="group" aria-label="View" hidden>
-        <button type="button" data-view="issue" aria-pressed="true">By issue</button>
-        <button type="button" data-view="site" aria-pressed="false">By site</button>
-      </div>
-      <label class="filter">
-        <span class="sr-only">Filter results</span>
-        <input type="search" id="filter" placeholder="Filter by path, host or issue">
-      </label>
-      <div class="export" id="export" hidden>
-        <span>Download</span>
-        <button type="button" data-format="markdown">Markdown</button>
-        <button type="button" data-format="json">JSON</button>
-        <button type="button" data-format="cbom" title="CycloneDX 1.6 cryptography bill of materials">CBOM</button>
-      </div>
-    </div>
-
     <div class="results-body">
       <div class="findings" id="findings">
+        <div class="toolbar" id="toolbar" hidden>
+          <div class="view" id="view-toggle" role="group" aria-label="View" hidden>
+            <button type="button" data-view="issue" aria-pressed="true">By issue</button>
+            <button type="button" data-view="site" aria-pressed="false">By site</button>
+          </div>
+          <label class="filter">
+            <span class="sr-only">Filter results</span>
+            <input type="search" id="filter" placeholder="Filter by path, host or issue">
+          </label>
+        </div>
         <div class="empty" id="empty">
           <h2>How results are sorted</h2>
           <dl class="legend">

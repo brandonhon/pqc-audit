@@ -16,6 +16,7 @@ import (
 	"time"
 )
 
+// kexOpt and identOpt pick options out of an ssh command line in git config.
 var kexOpt = regexp.MustCompile(`(?i)KexAlgorithms[= ]+([^ "']+)`)
 var identOpt = regexp.MustCompile(`-i\s+([^ "']+)`)
 
@@ -96,6 +97,8 @@ func sshHostFromURL(u string) string {
 	return h
 }
 
+// checkGitConfig checks one git config: SSH options in core.sshCommand, the
+// SSH signing key, and remotes (collected for the git servers check).
 func (e *sysEnv) checkGitConfig(r *Reporter, path, label string, cfg map[string][]string) {
 	sshDir := filepath.Join(e.home, ".ssh") + string(filepath.Separator)
 	if sc := last(cfg["core.sshcommand"]); sc != "" {
@@ -134,6 +137,9 @@ func last(v []string) string {
 	return v[len(v)-1]
 }
 
+// checkSigningKey rates user.signingkey when commits are signed with SSH.
+// Keys in ~/.ssh are rated by the SSH keys check, so only weak ones are
+// repeated here.
 func (e *sysEnv) checkSigningKey(r *Reporter, label, sk, sshDir string) {
 	switch {
 	case sk == "":
@@ -204,6 +210,8 @@ func findRepos(ctx context.Context, root string, maxDepth, limit int, budget tim
 	return repos, cut
 }
 
+// checkGit is the "Git repositories and signing" check: global config,
+// GIT_SSH_COMMAND and every repository found under the home folder.
 func (e *sysEnv) checkGit(ctx context.Context, r *Reporter) {
 	if e.git == "" {
 		r.Note("Git is not installed.")

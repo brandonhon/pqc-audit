@@ -23,8 +23,10 @@ import (
 	"pqc-audit/web"
 )
 
+// version is set at build time (-ldflags "-X main.version=...").
 var version = "dev"
 
+// defaultAddr is where the UI listens unless -addr says otherwise.
 const defaultAddr = "127.0.0.1:7720"
 
 func main() {
@@ -53,6 +55,8 @@ func main() {
 	}
 }
 
+// run serves the web UI on loopback until Ctrl+C, the Quit button, or (with
+// idleQuit) no open tab for that long.
 func run(addr string, noBrowser bool, idleQuit time.Duration) error {
 	if !isLoopback(addr) {
 		return errors.New("-addr must be a loopback address (127.0.0.1, ::1 or localhost)")

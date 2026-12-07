@@ -20,8 +20,8 @@ In the page you can:
 
 - scan several SSH servers or sites at once: separate them with spaces,
   commas or new lines, or load a list from a file;
-- download the results as Markdown, JSON, or a CycloneDX 1.6 CBOM
-  (cryptography bill of materials);
+- download the report as a PDF (to read or share), CSV (one row per place,
+  for a spreadsheet) or JSON (everything, for other tools);
 - compare with the last audit of the same targets: new problems are marked,
   and fixed ones are listed;
 - after scanning several sites or servers, switch to **By site** for a grid
@@ -56,7 +56,7 @@ pqc-audit scan -f hosts.txt -format cbom -o inventory.cdx.json tls
 
 | Flag | Meaning |
 |---|---|
-| `-format` | `text` (default), `markdown`, `json` or `cbom` (CycloneDX 1.6) |
+| `-format` | `text` (default), `pdf`, `csv`, `json`, `markdown` or `cbom` (CycloneDX 1.6 cryptography bill of materials). A PDF needs `-o` |
 | `-o FILE` | Write the report to a file |
 | `-f FILE` | Read more targets from a file, one per line (`-` for standard input; `#` starts a comment) |
 | `-verbose` | Text format: also list passed checks and notes |
@@ -64,7 +64,8 @@ pqc-audit scan -f hosts.txt -format cbom -o inventory.cdx.json tls
 | `-parallel 4` | Remote targets scanned at once |
 
 Exit status: `0` nothing must be fixed, `1` something must be fixed, `2` usage
-error, `3` a target could not be reached (and nothing must be fixed).
+error, `3` a target could not be reached (and nothing must be fixed), `130`
+stopped with Ctrl+C (the report is partial).
 
 Icons for the app and a website (app icon, favicon, logos, severity icons)
 are in `assets/icons/`; see its README.

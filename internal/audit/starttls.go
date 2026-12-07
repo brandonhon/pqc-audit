@@ -56,6 +56,7 @@ func tlsTargetFrom(target string) (host, port, proto string, err error) {
 	return host, port, proto, nil
 }
 
+// displayTarget is how a TLS target is shown: smtp://host:25, host:8443 or host.
 func displayTarget(host, port, proto string) string {
 	hp := net.JoinHostPort(host, port)
 	switch {

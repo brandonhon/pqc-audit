@@ -1,8 +1,11 @@
 "use strict";
 
+// Severities in order of urgency, and the words the page uses for them.
 const SEVS = ["fix", "review", "plan", "pass"];
 const LABEL = { fix: "Must fix", review: "Should review", plan: "Plan for later", pass: "Passed" };
+// Who can fix a finding (the "who" field the server sends).
 const WHO = { you: "You can fix", ca: "Certificate authority", publisher: "Publisher", vendor: "Vendor", others: "Their admins" };
+// What each mode in the header switch audits, and its labels.
 const MODES = {
   local: {
     button: "Run audit",
@@ -136,11 +139,15 @@ async function boot() {
   if (!res) return;
   const info = await res.json();
   hostname = info.host.hostname;
-  $("#host").replaceChildren(
-    h("span", { text: info.host.hostname }),
-    h("span", { text: info.host.os }),
-    info.host.admin ? h("span", { text: "Administrator" }) : h("span", { class: "warn", text: "Not administrator", title: "Run as root or administrator to also check sshd and every user's keys." }),
+  // Which machine, and whether the audit can see everything: only matters
+  // when auditing this computer, so it lives in that form.
+  $("#machine").replaceChildren(
+    `Audits ${info.host.hostname} (${info.host.os}). `,
+    info.host.admin
+      ? "Running as administrator, so every user and sshd's own settings are included."
+      : h("span", { class: "warn", text: "Not running as administrator: sshd's own settings, other users' keys and some folders will be skipped. Start it with sudo to include them." }),
   );
+  $("#machine").hidden = kind !== "local";
   heartbeat();
 }
 
@@ -162,6 +169,8 @@ function showBanner(text) {
   b.hidden = false;
 }
 
+// api calls the server with the token. A 401 means the token is no longer
+// valid (PQC Audit restarted), so the page says how to get back in.
 async function api(path, opts = {}) {
   const res = await fetch(path, { ...opts, headers: { "X-Token": token, "Content-Type": "application/json" } });
   if (res.status === 401) {
@@ -178,6 +187,7 @@ async function api(path, opts = {}) {
 // ---------------------------------------------------------------------------
 let kind = "local";
 
+// setMode switches between this computer, SSH servers and websites.
 function setMode(k) {
   kind = k;
   const m = MODES[k];
@@ -187,6 +197,7 @@ function setMode(k) {
   $("#target-label").hidden = k === "local";
   $("#target-tools").hidden = k === "local";
   $("#git-remotes-option").hidden = k !== "local";
+  $("#machine").hidden = k !== "local" || !hostname;
   input.placeholder = m.placeholder || "";
   $("#target-label").textContent = m.label || "";
   $("#hint").textContent = m.hint;
@@ -209,6 +220,7 @@ function autosize() {
   t.style.height = t.scrollHeight + 2 + "px";
 }
 
+// renderRecent lists recently scanned addresses; clicking one adds it.
 function renderRecent() {
   const recent = store.get("pqc-recent-" + kind, []);
   const box = $("#recent");
@@ -364,6 +376,8 @@ function applyFilter() {
   }
 }
 
+// startSession clears the previous results and builds the empty groups,
+// side list and dots for a new audit of one or more targets.
 function startSession(targets) {
   session = {
     kind,
@@ -388,7 +402,8 @@ function startSession(targets) {
   $("#filter").value = "";
   $("#empty").hidden = true;
   $("#toolbar").hidden = false;
-  $("#export").hidden = true;
+  $("#download").hidden = true;
+  closeDownloadMenu();
   $("#view-toggle").hidden = true;
   $("#compare-sites").hidden = true;
   $("#diff").hidden = true;
@@ -494,6 +509,8 @@ function bump(sev, i, checkId, key) {
   row.sevs[sev]++;
 }
 
+// addFinding adds one place where a problem was found. The same title on
+// any target joins the same finding; a new finding also adds a dot.
 function addFinding(i, ev) {
   const key = ev.sev + "|" + ev.title;
   let g = session.groups.get(key);
@@ -565,6 +582,7 @@ function stable(where) {
   return where.replace(/\d{4}-\d\d-\d\dT[\d:.]+(Z|[+-]\d\d:\d\d)?/g, "");
 }
 
+// codeBlock shows a command with a Copy button.
 function codeBlock(src) {
   const btn = h("button", { type: "button", class: "copy", text: "Copy" });
   btn.addEventListener("click", async () => {
@@ -638,6 +656,8 @@ function worstOf(sevs) {
   return SEVS.find((s) => s !== "pass" && sevs[s]) || "pass";
 }
 
+// markDone sets a side-list row's icon and counts once its check or target
+// is finished, or says why it could not be checked.
 function markDone(row, failure) {
   row.li.className = "done";
   const st = row.li.querySelector(".st, .ico");
@@ -654,6 +674,7 @@ function markDone(row, failure) {
   }
 }
 
+// checkState follows a check from running to done (single-target audits).
 function checkState(i, ev) {
   if (session.multi) return;
   const row = rowFor(i, ev.check);
@@ -667,6 +688,7 @@ function checkState(i, ev) {
   }
 }
 
+// targetDone marks one target finished in a multi-target audit.
 function targetDone(i) {
   session.done++;
   if (session.multi) {
@@ -684,6 +706,8 @@ function sessionName() {
   return session.kind === "local" ? hostname || "this computer" : session.targets[0];
 }
 
+// updateHeadline writes the headline and the line under it: progress while
+// the audit runs, then a summary, or why nothing could be checked.
 function updateHeadline(summary, stopped) {
   const name = sessionName();
   const hl = $("#headline");
@@ -721,6 +745,8 @@ function updateHeadline(summary, stopped) {
 const cell = (state, text) => ({ state, text });
 const SHORT_GROUP = { CurveP256: "P-256", CurveP384: "P-384", CurveP521: "P-521" };
 
+// keyCell rates a key for the By site grid. It mirrors KeyInfo.Rate in
+// internal/audit/keys.go: keep the two in step.
 function keyCell(a) {
   const name = a.algorithm === "ECDSA" ? "ECDSA " + a.curve : a.size ? `${a.algorithm} ${a.size}` : a.algorithm;
   if (/ML-DSA/.test(a.algorithm)) return cell("pass", name);
@@ -728,6 +754,9 @@ function keyCell(a) {
   return cell(weak ? "fix" : "plan", name);
 }
 
+// SITE_COLUMNS are the By site grid's columns for each kind of target.
+// cells() turns one target's findings (f tests for a title prefix) and
+// inventory records into a {state, text} per column.
 const SITE_COLUMNS = {
   tls: {
     names: ["Post-quantum key exchange", "ML-KEM-1024 (CNSA 2.0)", "TLS 1.3", "TLS 1.0 and 1.1 off", "Forward secrecy only", "Certificate key"],
@@ -774,6 +803,8 @@ const SITE_COLUMNS = {
   },
 };
 
+// siteRows builds one grid row per target, worst first. Targets that could
+// not be checked, or were stopped, are marked rather than rated.
 function siteRows() {
   const spec = SITE_COLUMNS[session.kind];
   return session.runs.map((events, i) => {
@@ -801,6 +832,8 @@ function siteRows() {
   }).sort((a, b) => b.fix - a.fix || a.name.localeCompare(b.name));
 }
 
+// renderSiteView draws the By site grid and the selected target's
+// three most important changes.
 function renderSiteView() {
   const spec = SITE_COLUMNS[session.kind];
   const q = $("#filter").value.trim().toLowerCase();
@@ -837,6 +870,7 @@ function renderSiteView() {
   $("#site-view").replaceChildren(h("div", { class: "grid-wrap" }, table), detail);
 }
 
+// setView switches between By issue and By site.
 function setView(v) {
   for (const b of document.querySelectorAll("[data-view]")) b.setAttribute("aria-pressed", String(b.dataset.view === v));
   $("#groups").hidden = v !== "issue";
@@ -898,6 +932,8 @@ function compareWithLast() {
   }
 }
 
+// finish settles the page once every target is done or the audit was
+// stopped: dots, headline, comparison, export and view switch.
 function finish(stopped) {
   lattice.scanning(false);
   lattice.settle();
@@ -907,7 +943,7 @@ function finish(stopped) {
   updateHeadline(session.counts, stopped);
   if (!stopped) compareWithLast();
   const hasResults = session.runs.some((r) => r.length);
-  $("#export").hidden = !hasResults;
+  $("#download").hidden = !hasResults;
   if (session.multi && session.kind !== "local" && hasResults) {
     $("#view-toggle").hidden = false;
     $("#compare-sites").hidden = false;
@@ -922,8 +958,23 @@ function finish(stopped) {
 }
 
 // ---------------------------------------------------------------------------
-// Export: the page sends back the events it received; the server renders them.
+// Download: the page sends back the events it received; the server renders
+// them as PDF, CSV or JSON. The menu closes on Escape, a click elsewhere, or
+// a choice, and gives focus back to its button.
 // ---------------------------------------------------------------------------
+function openDownloadMenu() {
+  $("#download-menu").hidden = false;
+  $("#download-btn").setAttribute("aria-expanded", "true");
+  $("#download-menu button").focus();
+}
+
+function closeDownloadMenu(refocus) {
+  if ($("#download-menu").hidden) return;
+  $("#download-menu").hidden = true;
+  $("#download-btn").setAttribute("aria-expanded", "false");
+  if (refocus) $("#download-btn").focus();
+}
+
 async function exportReport(format, btn) {
   btn.disabled = true;
   try {
@@ -954,6 +1005,7 @@ async function exportReport(format, btn) {
 let controller = null;
 let scanning = Promise.resolve(); // the current scan(), so Quit can wait for it to unwind
 
+// setRunning locks the controls while an audit runs; Run becomes Stop.
 function setRunning(on) {
   const btn = $("#run");
   btn.classList.toggle("stop", on);
@@ -1015,6 +1067,8 @@ async function runOne(i, target) {
   return finished;
 }
 
+// scan runs an audit of every address, up to PARALLEL at a time. A target
+// that fails is recorded, not fatal: the others still run.
 async function scan() {
   if (controller) { controller.abort(); return; }
   const err = $("#form-error");
@@ -1080,7 +1134,6 @@ async function quit() {
   sessionStorage.removeItem("pqc-token");
   document.title = "PQC Audit (stopped)";
   $("#quit").remove();
-  $("#host").replaceChildren();
   $(".modes").remove();
   $("#banner").hidden = true;
   $("main").replaceChildren(h("section", { class: "stopped" },
@@ -1125,7 +1178,20 @@ document.addEventListener("DOMContentLoaded", () => {
   $("#filter").addEventListener("input", applyFilter);
   for (const b of document.querySelectorAll("[data-view]")) b.addEventListener("click", () => setView(b.dataset.view));
   $("#compare-sites").addEventListener("click", () => { setView("site"); $("#site-view").scrollIntoView({ behavior: "smooth", block: "start" }); });
-  for (const b of document.querySelectorAll(".export button")) b.addEventListener("click", () => exportReport(b.dataset.format, b));
+  $("#download-btn").addEventListener("click", () => ($("#download-menu").hidden ? openDownloadMenu() : closeDownloadMenu(true)));
+  for (const b of document.querySelectorAll("#download-menu button")) {
+    b.addEventListener("click", async () => { await exportReport(b.dataset.format, b); closeDownloadMenu(true); });
+  }
+  $("#download").addEventListener("keydown", (e) => {
+    const items = [...document.querySelectorAll("#download-menu button")];
+    const at = items.indexOf(document.activeElement);
+    if (e.key === "Escape") closeDownloadMenu(true);
+    else if ((e.key === "ArrowDown" || e.key === "ArrowUp") && at >= 0) {
+      e.preventDefault();
+      items[(at + (e.key === "ArrowDown" ? 1 : items.length - 1)) % items.length].focus();
+    }
+  });
+  document.addEventListener("click", (e) => { if (!$("#download").contains(e.target)) closeDownloadMenu(false); });
   $("#scan-form").addEventListener("submit", (e) => { e.preventDefault(); if (controller) scan(); else scanning = scan(); });
   boot().catch(() => showBanner("Could not reach PQC Audit. Is it still running in the terminal?"));
 });

@@ -20,6 +20,7 @@ type tlsConfRule struct {
 	rec  string // the setting to suggest
 }
 
+// tlsConfSource is one server program: where its config lives and what to read.
 type tlsConfSource struct {
 	name     string
 	paths    []string // directories (walked) or file globs
@@ -29,12 +30,15 @@ type tlsConfSource struct {
 	every    bool                           // read every location, not just the first that exists
 }
 
+// rule builds a case-insensitive tlsConfRule.
 func rule(re, kind, rec string) tlsConfRule {
 	return tlsConfRule{regexp.MustCompile(`(?i)` + re), kind, rec}
 }
 
+// recGroups is the recommended TLS group list: post-quantum hybrids first.
 const recGroups = "X25519MLKEM768:SecP384r1MLKEM1024:X25519:secp384r1"
 
+// tlsConfSources are the servers whose TLS settings are read.
 var tlsConfSources = []tlsConfSource{
 	{name: "nginx", comments: "#",
 		paths: []string{"/etc/nginx", "/usr/local/etc/nginx", "/opt/homebrew/etc/nginx"},
@@ -132,8 +136,10 @@ func normVer(s string) string {
 	return ""
 }
 
+// allVers are the TLS versions, oldest first.
 var allVers = []string{"1.0", "1.1", "1.2", "1.3"}
 
+// splitVals splits a setting on spaces, tabs, commas and colons.
 func splitVals(v string) []string {
 	return strings.FieldsFunc(v, func(c rune) bool { return c == ' ' || c == '\t' || c == ',' || c == ':' })
 }
@@ -221,6 +227,8 @@ func postfixProtocols(v string) map[string]bool {
 	return set
 }
 
+// reportTLSVersions rates the set of enabled versions: TLS 1.0/1.1 must go,
+// TLS 1.3 must be on, and TLS 1.2 is a classical fallback to plan away.
 func reportTLSVersions(r *Reporter, where string, set map[string]bool, rec string) {
 	if set["ssl"] || set["1.0"] || set["1.1"] {
 		r.Fix("Old TLS versions enabled (TLS 1.0/1.1 or SSL)", where, "Allow only TLS 1.3 (and 1.2 while clients still need it):\n    "+rec)
@@ -235,6 +243,8 @@ func reportTLSVersions(r *Reporter, where string, set map[string]bool, rec strin
 	}
 }
 
+// reportGroups rates an explicit key exchange group list. Leaving it unset
+// is fine: current libraries put ML-KEM in their defaults.
 func reportGroups(r *Reporter, where, val, rec string) {
 	if strings.Contains(strings.ToUpper(val), "MLKEM") {
 		r.Pass("Post-quantum TLS groups listed: " + where)
@@ -319,6 +329,8 @@ func addCertPath(certs map[string]string, p, root, dir, user string) {
 	}
 }
 
+// checkServerTLS is the "Server TLS settings" check: each known server's
+// config, then the certificates those configs point at.
 func (e *sysEnv) checkServerTLS(ctx context.Context, r *Reporter) {
 	certs := map[string]string{} // path -> the server that uses it
 	var found []string

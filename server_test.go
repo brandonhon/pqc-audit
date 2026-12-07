@@ -106,7 +106,13 @@ func TestReportEndpoint(t *testing.T) {
 	if w.Code != http.StatusOK || !strings.Contains(w.Header().Get("Content-Disposition"), ".md") || !strings.Contains(w.Body.String(), "#### Weak key") {
 		t.Fatalf("markdown: %d %v\n%s", w.Code, w.Header(), w.Body)
 	}
-	if w := do(h, "POST", host, "/api/report?format=pdf", body, s.token); w.Code != http.StatusBadRequest {
+	for format, ctype := range map[string]string{"pdf": "application/pdf", "csv": "text/csv; charset=utf-8", "json": "application/json"} {
+		w := do(h, "POST", host, "/api/report?format="+format, body, s.token)
+		if w.Code != http.StatusOK || w.Header().Get("Content-Type") != ctype || !strings.Contains(w.Header().Get("Content-Disposition"), "."+format) {
+			t.Errorf("%s: %d %v", format, w.Code, w.Header())
+		}
+	}
+	if w := do(h, "POST", host, "/api/report?format=docx", body, s.token); w.Code != http.StatusBadRequest {
 		t.Errorf("bad format: got %d", w.Code)
 	}
 	if w := do(h, "POST", host, "/api/report?format=json", `{"runs":[]}`, s.token); w.Code != http.StatusBadRequest {

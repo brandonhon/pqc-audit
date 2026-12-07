@@ -18,11 +18,13 @@ import (
 // Package signing keys (APT, RPM)
 // ---------------------------------------------------------------------------
 
+// pkgKeyGlobs is where APT and RPM keep repository signing keys.
 var pkgKeyGlobs = []string{
 	"/etc/apt/trusted.gpg", "/etc/apt/trusted.gpg.d/*", "/etc/apt/keyrings/*", "/usr/share/keyrings/*",
 	"/etc/pki/rpm-gpg/*",
 }
 
+// pgpKey is a primary key from `gpg --with-colons`.
 type pgpKey struct {
 	k        KeyInfo
 	fpr, uid string
@@ -66,6 +68,8 @@ func parseGPGColons(out string) []pgpKey {
 	return keys
 }
 
+// checkPackageKeys rates repository signing keys. They belong to the
+// publishers, so weak ones are "review", not "fix".
 func (e *sysEnv) checkPackageKeys(ctx context.Context, r *Reporter) {
 	var files []string
 	for _, g := range pkgKeyGlobs {
@@ -139,6 +143,7 @@ func parseEFISignatureLists(b []byte) []*x509.Certificate {
 	return certs
 }
 
+// efiVars is where Linux exposes UEFI variables.
 const efiVars = "/sys/firmware/efi/efivars/"
 
 // readEFIVar reads a Linux efivarfs variable, dropping its 4 attribute bytes.
@@ -153,6 +158,8 @@ func readEFIVar(name string) ([]byte, error) {
 	return b[4:], nil
 }
 
+// checkSecureBoot rates the UEFI Secure Boot database (vendor keys) and the
+// Machine Owner Keys (keys the machine's owner enrolled, e.g. for DKMS).
 func (e *sysEnv) checkSecureBoot(ctx context.Context, r *Reporter) {
 	var db, mok []byte
 	switch runtime.GOOS {
@@ -216,6 +223,7 @@ func (e *sysEnv) checkSecureBoot(ctx context.Context, r *Reporter) {
 	}
 }
 
+// checkSigning is the "Package and firmware signing" check.
 func (e *sysEnv) checkSigning(ctx context.Context, r *Reporter) {
 	e.checkPackageKeys(ctx, r)
 	e.checkSecureBoot(ctx, r)

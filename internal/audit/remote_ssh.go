@@ -16,6 +16,7 @@ import (
 	"golang.org/x/crypto/ssh"
 )
 
+// dialTimeout bounds each connection to a remote server.
 const dialTimeout = 8 * time.Second
 
 // ParseTarget turns "host", "host:port", "user@host:port", "[::1]:22" or a
@@ -69,6 +70,8 @@ func readKexInit(ctx context.Context, addr string) (*kexInit, error) {
 	return parseKexInit(bufio.NewReader(conn))
 }
 
+// parseKexInit reads the server's banner and its first, unencrypted
+// packet (SSH_MSG_KEXINIT, RFC 4253 section 7.1).
 func parseKexInit(br *bufio.Reader) (*kexInit, error) {
 	k := &kexInit{}
 	for i := 0; ; i++ {

@@ -117,9 +117,6 @@ button, input, textarea { font: inherit; color: inherit; }
 .modes button[aria-checked="true"] { background: var(--chip-on); color: var(--chip-on-ink); }
 .modes button:disabled { opacity: .55; cursor: default; }
 .bar-end { display: flex; align-items: center; gap: .6rem; flex-wrap: wrap; justify-content: flex-end; }
-.host { display: flex; flex-wrap: wrap; gap: .4rem; font-size: var(--step--1); color: var(--muted); }
-.host span { padding: .15rem .55rem; border: 1px solid var(--line); border-radius: 999px; }
-.host .warn { color: var(--review-text); border-color: color-mix(in srgb, var(--review) 50%, transparent); }
 .theme { display: flex; gap: 2px; padding: 2px; border: 1px solid var(--line); border-radius: 999px; font-size: var(--step--1); }
 .theme button {
   display: flex; align-items: center; gap: .35rem; border: 0; border-radius: 999px; padding: .2rem .65rem;
@@ -144,7 +141,7 @@ main { max-width: 78rem; margin: 0 auto; padding: 0 clamp(1rem, 4vw, 2.5rem) 3re
 /* ---------- hero ---------- */
 .hero {
   display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
-  gap: clamp(1.5rem, 4vw, 4rem); align-items: center;
+  gap: clamp(1.5rem, 4vw, 4rem); align-items: start;
   padding: clamp(1.5rem, 4vw, 3rem) 0 clamp(1.5rem, 3vw, 2.25rem);
 }
 h1 {
@@ -155,6 +152,28 @@ h1 {
 .diff .new { color: var(--fix-text); }
 .diff .fixed { color: var(--pass-text); }
 .lede { color: var(--muted); max-width: 56ch; margin: 0 0 1.5rem; text-wrap: pretty; }
+
+/* Download report: a menu under the summary it belongs to. */
+.download { position: relative; display: inline-block; margin: -.5rem 0 1.5rem; }
+.download-btn {
+  display: inline-flex; align-items: center; gap: .45rem; cursor: pointer; padding: .45rem .9rem;
+  border-radius: var(--radius-s); border: 1px solid var(--line); background: var(--surface); font-weight: 560;
+}
+.download-btn:hover { border-color: var(--accent); }
+.download-btn .chev { transform: rotate(90deg); }
+.download-btn[aria-expanded="true"] .chev { transform: rotate(-90deg); }
+.download-menu {
+  position: absolute; z-index: 10; top: calc(100% + .35rem); left: 0; min-width: 19rem;
+  display: grid; padding: .35rem; background: var(--surface); border: 1px solid var(--line);
+  border-radius: var(--radius-m); box-shadow: 0 10px 30px rgba(0, 0, 0, .25);
+}
+.download-menu button {
+  display: grid; text-align: left; gap: .05rem; padding: .5rem .65rem; border: 0; border-radius: 6px;
+  background: none; cursor: pointer; font-weight: 600;
+}
+.download-menu button:hover, .download-menu button:focus-visible { background: var(--sel); outline-offset: -2px; }
+.download-menu button span { font-weight: 400; font-size: var(--step--1); color: var(--muted); }
+.download-menu button:disabled { opacity: .6; cursor: progress; }
 
 .scan { max-width: 38rem; }
 .target-label { display: block; font-size: var(--step--1); color: var(--muted); margin-bottom: .35rem; }
@@ -182,11 +201,15 @@ h1 {
 .recent button:hover { color: var(--ink); }
 .option { display: flex; align-items: flex-start; gap: .5rem; margin: .7rem 0 0; font-size: var(--step--1); cursor: pointer; max-width: 50ch; }
 .option input { margin: .2rem 0 0; accent-color: var(--accent); }
+.machine { margin: .7rem 0 0; font-size: var(--step--1); max-width: 52ch; }
+.machine .warn { color: var(--review-text); }
 .hint { margin: .6rem 0 0; font-size: var(--step--1); color: var(--muted); max-width: 52ch; }
 .error { margin: .6rem 0 0; font-size: var(--step--1); color: var(--fix-text); font-weight: 560; }
 
 /* ---------- lattice and tally ---------- */
-.board { margin: 0; }
+/* Top-aligned with the headline (its first row of dots level with the
+   capitals) rather than centred, so it doesn't move as the text changes. */
+.board { margin: .4rem 0 0; }
 #lattice { display: block; width: 100%; height: auto; overflow: visible; }
 #lattice circle { fill: var(--dot); transition: fill .45s ease, transform .45s ease; transform-box: fill-box; transform-origin: center; }
 #lattice circle.fix { fill: var(--fix); }
@@ -197,7 +220,9 @@ h1 {
 #lattice.scanning circle:not([class]) { animation: wave 1.6s ease-in-out infinite; animation-delay: var(--d, 0s); }
 @keyframes wave { 0%, 100% { opacity: .55; } 50% { opacity: 1; fill: color-mix(in srgb, var(--accent) 55%, var(--dot)); } }
 
-.tally { display: grid; grid-template-columns: repeat(4, 1fr); gap: .5rem; margin-top: 1.25rem; }
+/* The buttons' padding is pulled back so each icon lines up with the
+   dot grid's left edge. */
+.tally { display: grid; grid-template-columns: repeat(4, 1fr); gap: .5rem; margin: 1.25rem -.7rem 0; }
 .tally button {
   display: grid; justify-items: start; gap: .1rem; text-align: left; cursor: pointer;
   padding: .55rem .7rem; background: none; border: 1px solid transparent; border-radius: var(--radius-s);
@@ -211,6 +236,7 @@ h1 {
 
 /* ---------- toolbar ---------- */
 .results { border-top: 1px solid var(--line); padding-top: 1.25rem; }
+/* The toolbar sits in the findings column, so its edges match the lists. */
 .toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: .75rem 1rem; margin-bottom: 1.5rem; }
 .view { display: flex; gap: 2px; padding: 3px; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; font-size: .9rem; }
 .view button { border: 0; border-radius: 6px; padding: .3rem .8rem; background: none; color: var(--muted); cursor: pointer; }
@@ -220,13 +246,6 @@ h1 {
   width: 100%; padding: .5rem .75rem; border: 1px solid var(--line); border-radius: var(--radius-s);
   background: var(--surface); font-size: .9rem;
 }
-.export { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem; font-size: var(--step--1); color: var(--muted); }
-.export button {
-  cursor: pointer; padding: .25rem .75rem; border-radius: 999px; font-weight: 560;
-  background: var(--surface); border: 1px solid var(--line); color: var(--ink);
-}
-.export button:hover { border-color: var(--accent); color: var(--accent); }
-.export button:disabled { opacity: .6; cursor: progress; }
 
 /* ---------- results ---------- */
 .results-body {
@@ -367,7 +386,6 @@ h1 {
 @media (max-width: 560px) {
   .modes { order: 3; width: 100%; display: flex; }
   .modes button { flex: 1; padding: .4rem .3rem; }
-  .host span:nth-child(2) { display: none; }
   .target-row { flex-direction: column; }
   .run { width: 100%; }
   .tally { grid-template-columns: repeat(2, 1fr); }

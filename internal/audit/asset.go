@@ -46,10 +46,12 @@ func (k KeyInfo) algName() string {
 	return k.Family
 }
 
+// keyAsset is the inventory record of a key.
 func keyAsset(k KeyInfo, location, use string) Asset {
 	return Asset{Kind: "key", Location: location, Algorithm: k.algName(), Size: k.Bits, Curve: k.Curve, Use: use, SHA256: k.FP}
 }
 
+// certAsset is the inventory record of a certificate and its key.
 func certAsset(c *x509.Certificate, location string) Asset {
 	k := CryptoKeyInfo(c.PublicKey)
 	return Asset{

@@ -19,7 +19,7 @@ func TestSplitTargets(t *testing.T) {
 }
 
 func TestScanUsageErrors(t *testing.T) {
-	for _, args := range [][]string{{}, {"bogus"}, {"tls"}, {"local", "x"}, {"-format", "pdf", "tls", "a.com"}, {"tls", "host:99999"}} {
+	for _, args := range [][]string{{}, {"bogus"}, {"tls"}, {"local", "x"}, {"-format", "docx", "tls", "a.com"}, {"tls", "host:99999"}} {
 		var out, errb bytes.Buffer
 		if code := runScan(args, strings.NewReader(""), &out, &errb); code != exitUsage {
 			t.Errorf("%v: exit %d, want %d (%s)", args, code, exitUsage, errb.String())

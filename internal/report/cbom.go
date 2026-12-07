@@ -131,8 +131,10 @@ func quantumLevel(name string) int {
 	return -1
 }
 
+// curveNames maps NIST curve names to the names CycloneDX uses.
 var curveNames = map[string]string{"P-256": "secp256r1", "P-384": "secp384r1", "P-521": "secp521r1"}
 
+// uuid4 makes a random UUID for the BOM's serial number.
 func uuid4() string {
 	var b [16]byte
 	_, _ = rand.Read(b[:])
@@ -141,12 +143,14 @@ func uuid4() string {
 	return fmt.Sprintf("%x-%x-%x-%x-%x", b[0:4], b[4:6], b[6:8], b[8:10], b[10:16])
 }
 
+// cbomBuilder collects components, adding each algorithm once.
 type cbomBuilder struct {
 	comps []cdxComp
 	algs  map[string]string // algorithm key -> bom-ref
 	n     int
 }
 
+// ref makes a unique bom-ref.
 func (c *cbomBuilder) ref(prefix string) string {
 	c.n++
 	return fmt.Sprintf("%s-%d", prefix, c.n)
@@ -175,6 +179,7 @@ func (c *cbomBuilder) algorithm(name, primitive, param, curve string, funcs ...s
 	return r
 }
 
+// keyAlgorithm adds (once) the algorithm of a key and returns its bom-ref.
 func (c *cbomBuilder) keyAlgorithm(a audit.Asset) string {
 	param := ""
 	if a.Size > 0 {
@@ -187,6 +192,7 @@ func (c *cbomBuilder) keyAlgorithm(a audit.Asset) string {
 	return c.algorithm(a.Algorithm, prim, param, a.Curve)
 }
 
+// material adds a public key found at location and returns its bom-ref.
 func (c *cbomBuilder) material(a audit.Asset, location string) string {
 	r := c.ref("key")
 	c.comps = append(c.comps, cdxComp{Type: "cryptographic-asset", BOMRef: r, Name: a.Algorithm + " public key",
@@ -197,6 +203,7 @@ func (c *cbomBuilder) material(a audit.Asset, location string) string {
 	return r
 }
 
+// useProp records what a key is used for as a CycloneDX property.
 func useProp(use string) []cdxProp {
 	if use == "" {
 		return nil
@@ -204,6 +211,7 @@ func useProp(use string) []cdxProp {
 	return []cdxProp{{Name: "pqc-audit:use", Value: use}}
 }
 
+// add turns one inventory record into CBOM components.
 func (c *cbomBuilder) add(a audit.Asset) {
 	switch a.Kind {
 	case "key":
@@ -290,7 +298,7 @@ func CBOM(w io.Writer, rep *Report) error {
 }
 
 // Formats lists the report formats, for flags and the API.
-var Formats = []string{"text", "markdown", "json", "cbom"}
+var Formats = []string{"text", "markdown", "json", "csv", "pdf", "cbom"}
 
 // Write renders rep in the named format.
 func Write(w io.Writer, rep *Report, format string, o TextOptions) error {
@@ -303,6 +311,10 @@ func Write(w io.Writer, rep *Report, format string, o TextOptions) error {
 		return JSON(w, rep)
 	case "cbom", "cyclonedx":
 		return CBOM(w, rep)
+	case "csv":
+		return CSV(w, rep)
+	case "pdf":
+		return PDF(w, rep)
 	}
 	return fmt.Errorf("unknown format %q (use %s)", format, strings.Join(Formats, ", "))
 }

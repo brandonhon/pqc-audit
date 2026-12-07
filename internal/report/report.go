@@ -9,6 +9,7 @@ import (
 	"pqc-audit/internal/audit"
 )
 
+// Finding is one problem and every place it was found.
 type Finding struct {
 	Severity audit.Severity `json:"severity"`
 	Title    string         `json:"title"`
@@ -19,11 +20,13 @@ type Finding struct {
 	Who      string         `json:"who,omitempty"`
 }
 
+// Pass is a check that met the guidance.
 type Pass struct {
 	Check string `json:"check"`
 	Text  string `json:"text"`
 }
 
+// CheckResult is a check and its notes.
 type CheckResult struct {
 	ID    string   `json:"id"`
 	Title string   `json:"title"`
@@ -45,6 +48,7 @@ type Run struct {
 	byCheck map[string]*CheckResult
 }
 
+// Report is one or more runs, as shown in one report.
 type Report struct {
 	Tool      string    `json:"tool"`
 	Version   string    `json:"version"`
@@ -53,6 +57,7 @@ type Report struct {
 	Runs      []*Run    `json:"runs"`
 }
 
+// sevOrder sorts findings: must fix first.
 var sevOrder = map[audit.Severity]int{audit.Fix: 0, audit.Review: 1, audit.Plan: 2}
 
 // New starts an empty report.
@@ -76,6 +81,7 @@ func (rep *Report) AddRun(events []audit.Event) *Run {
 	return run
 }
 
+// add folds one event into the run.
 func (run *Run) add(e audit.Event) {
 	switch e.Type {
 	case "start":

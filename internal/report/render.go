@@ -1,6 +1,7 @@
 package report
 
 import (
+	"encoding/csv"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -9,8 +10,10 @@ import (
 	"pqc-audit/internal/audit"
 )
 
+// whoLabel names who can fix a finding, when it isn't the reader.
 var whoLabel = map[string]string{"ca": "the certificate authority", "publisher": "the package publisher", "vendor": "the hardware or firmware vendor", "others": "the server's admins"}
 
+// sevLabel names each severity.
 var sevLabel = map[audit.Severity]string{audit.Fix: "Must fix", audit.Review: "Should review", audit.Plan: "Plan for later"}
 
 // fixParts splits fix text into prose and code: lines indented four spaces
@@ -42,6 +45,7 @@ func fixParts(fix string) (parts []struct {
 // Text (terminal)
 // ---------------------------------------------------------------------------
 
+// TextOptions control the terminal report.
 type TextOptions struct {
 	Color   bool
 	Verbose bool // list passed checks and notes
@@ -59,6 +63,7 @@ func clean(s string) string {
 	}, s)
 }
 
+// Text writes the terminal report, laid out like the original shell script's.
 func Text(w io.Writer, rep *Report, o TextOptions) error {
 	c := func(code, s string) string {
 		if !o.Color {
@@ -147,11 +152,14 @@ func Text(w io.Writer, rep *Report, o TextOptions) error {
 // Markdown
 // ---------------------------------------------------------------------------
 
+// mdEscape keeps scanned text from being read as Markdown or HTML.
 func mdEscape(s string) string {
 	s = clean(s)
 	return strings.NewReplacer("|", `\|`, "<", "&lt;", ">", "&gt;").Replace(s)
 }
 
+// Markdown writes the report for tickets and wikis: a summary table, then
+// each target's findings with their places and fixes.
 func Markdown(w io.Writer, rep *Report) error {
 	var b strings.Builder
 	fmt.Fprintf(&b, "# Post-quantum audit report\n\n")
@@ -223,9 +231,49 @@ func Markdown(w io.Writer, rep *Report) error {
 }
 
 // ---------------------------------------------------------------------------
+// CSV
+// ---------------------------------------------------------------------------
+
+// csvCell keeps a spreadsheet from running scanned text as a formula: a
+// cell that starts with = + - @ (or a tab or carriage return) gets a
+// leading quote (OWASP's CSV injection advice).
+func csvCell(s string) string {
+	s = clean(s)
+	if s != "" && strings.ContainsRune("=+-@\t\r", rune(s[0])) {
+		return "'" + s
+	}
+	return s
+}
+
+// CSV writes one row per place a problem was found, for sorting and
+// filtering in a spreadsheet. Passed checks are left out.
+func CSV(w io.Writer, rep *Report) error {
+	cw := csv.NewWriter(w)
+	_ = cw.Write([]string{"Target", "Severity", "Issue", "Where", "Who can fix it", "Why it matters", "How to fix"})
+	for _, run := range rep.Runs {
+		for _, f := range run.Findings {
+			who := whoLabel[f.Who]
+			if who == "" {
+				who = "you"
+			}
+			for _, wh := range f.Where {
+				row := []string{run.TargetLabel(), sevLabel[f.Severity], f.Title, wh, who, f.Why, strings.TrimSpace(f.Fix)}
+				for i := range row {
+					row[i] = csvCell(row[i])
+				}
+				_ = cw.Write(row)
+			}
+		}
+	}
+	cw.Flush()
+	return cw.Error()
+}
+
+// ---------------------------------------------------------------------------
 // JSON
 // ---------------------------------------------------------------------------
 
+// JSON writes the whole report, inventory included.
 func JSON(w io.Writer, rep *Report) error {
 	enc := json.NewEncoder(w)
 	enc.SetIndent("", "  ")

@@ -10,6 +10,7 @@ import (
 	"time"
 )
 
+// tlsTarget is a TLS server to probe.
 type tlsTarget struct {
 	host, addr string
 	timeout    time.Duration
@@ -59,6 +60,8 @@ func (t tlsTarget) handshake(ctx context.Context, cfg *tls.Config) (*tls.Connect
 	return &st, nil
 }
 
+// allSuites is every cipher suite Go knows, insecure ones included, so the
+// probe can see what the server accepts.
 func allSuites() []uint16 {
 	var ids []uint16
 	for _, s := range tls.CipherSuites() {
@@ -70,6 +73,7 @@ func allSuites() []uint16 {
 	return ids
 }
 
+// suitesWhere picks cipher suites by name.
 func suitesWhere(pred func(*tls.CipherSuite) bool) []uint16 {
 	var ids []uint16
 	for _, s := range append(tls.CipherSuites(), tls.InsecureCipherSuites()...) {
@@ -80,6 +84,7 @@ func suitesWhere(pred func(*tls.CipherSuite) bool) []uint16 {
 	return ids
 }
 
+// versionOnly offers exactly one TLS version.
 func versionOnly(v uint16) *tls.Config {
 	return &tls.Config{MinVersion: v, MaxVersion: v, CipherSuites: allSuites()}
 }
@@ -103,12 +108,14 @@ func (p *tlsProbe) asset(r *Reporter) {
 		KeyExchange: kx, Ciphers: []string{tls.CipherSuiteName(p.base.CipherSuite)}})
 }
 
+// connect makes the first handshake, whose state the other steps use.
 func (p *tlsProbe) connect(ctx context.Context) error {
 	var err error
 	p.base, err = p.t.handshake(ctx, &tls.Config{MinVersion: tls.VersionTLS10, CipherSuites: allSuites()})
 	return err
 }
 
+// versions tries each TLS version alone to see which the server accepts.
 func (p *tlsProbe) versions(ctx context.Context, r *Reporter) {
 	supports := map[uint16]bool{}
 	for _, v := range []uint16{tls.VersionTLS13, tls.VersionTLS12, tls.VersionTLS11, tls.VersionTLS10} {
@@ -139,6 +146,8 @@ func (p *tlsProbe) versions(ctx context.Context, r *Reporter) {
 	}
 }
 
+// pq offers each post-quantum hybrid group alone; a server that accepts
+// it supports it.
 func (p *tlsProbe) pq(ctx context.Context, r *Reporter) {
 	groups := []tls.CurveID{tls.X25519MLKEM768, tls.SecP256r1MLKEM768, tls.SecP384r1MLKEM1024}
 	ok := map[tls.CurveID]bool{}
@@ -164,6 +173,7 @@ func (p *tlsProbe) pq(ctx context.Context, r *Reporter) {
 	}
 }
 
+// ciphers checks which weak TLS 1.2 suites the server still accepts.
 func (p *tlsProbe) ciphers(ctx context.Context, r *Reporter) {
 	tls12 := func(ids []uint16) bool {
 		if len(ids) == 0 {

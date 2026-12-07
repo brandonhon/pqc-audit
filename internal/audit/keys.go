@@ -27,6 +27,7 @@ type KeyInfo struct {
 	FP     string // SHA-256 of the SSH wire blob, when known; spots the same key twice
 }
 
+// String describes the key for people, e.g. "RSA 2048" or "ECDSA P-256".
 func (k KeyInfo) String() string {
 	switch k.Family {
 	case "RSA":
@@ -114,6 +115,7 @@ func sshKeyInfo(alg string, blob []byte) KeyInfo {
 // wire reads SSH wire-format strings.
 type wire []byte
 
+// str reads one length-prefixed string; false means the data ran out.
 func (w *wire) str() ([]byte, bool) {
 	if len(*w) < 4 {
 		return nil, false
@@ -127,6 +129,7 @@ func (w *wire) str() ([]byte, bool) {
 	return s, true
 }
 
+// rsaBits reads the modulus size from an ssh-rsa key (or certificate) blob.
 func rsaBits(blob []byte, cert bool) int {
 	w := wire(blob)
 	w.str() // algorithm name

@@ -15,6 +15,7 @@ import (
 	"time"
 )
 
+// Severity is how urgent a finding is, or Pass for a check that met the guidance.
 type Severity string
 
 const (
@@ -43,6 +44,7 @@ type Event struct {
 	Asset   *Asset      `json:"asset,omitempty"`
 }
 
+// CheckInfo names a check in the start event, so the page can list them.
 type CheckInfo struct {
 	ID    string `json:"id"`
 	Title string `json:"title"`
@@ -58,6 +60,7 @@ type Summary struct {
 	Elapsed string `json:"elapsed"`
 }
 
+// Check is one part of an audit, such as "SSH server settings".
 type Check struct {
 	ID    string
 	Title string
@@ -73,6 +76,8 @@ type Reporter struct {
 	passes int
 }
 
+// finding reports one place where a problem was found. The same problem in
+// the same place is reported once; its reason and owner come from explain.
 func (r *Reporter) finding(sev Severity, title, where, fix string) {
 	k := string(sev) + "|" + title + "|" + where
 	if r.seen[k] {
@@ -84,6 +89,7 @@ func (r *Reporter) finding(sev Severity, title, where, fix string) {
 	r.emit(Event{Type: "finding", Check: r.check, Sev: sev, Title: title, Where: where, Fix: fix, Why: why, Who: who})
 }
 
+// Fix, Review and Plan report a finding at that severity.
 func (r *Reporter) Fix(title, where, fix string)    { r.finding(Fix, title, where, fix) }
 func (r *Reporter) Review(title, where, fix string) { r.finding(Review, title, where, fix) }
 func (r *Reporter) Plan(title, where, fix string)   { r.finding(Plan, title, where, fix) }
@@ -97,6 +103,7 @@ func (r *Reporter) Add(sev Severity, title, where, fix string) {
 	r.finding(sev, title, where, fix)
 }
 
+// Pass reports a check that meets the guidance.
 func (r *Reporter) Pass(text string) {
 	k := "pass|" + text
 	if r.seen[k] {

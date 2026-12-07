@@ -6,6 +6,7 @@ import (
 	"crypto/subtle"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"io/fs"
 	"log/slog"
 	"net"
@@ -51,10 +52,13 @@ func randHex(n int) string {
 	return hex.EncodeToString(b)
 }
 
+// newServer makes a server with a fresh token and one-time boot code.
 func newServer(port int, static fs.FS, log *slog.Logger) *server {
 	return &server{port: port, token: randHex(32), bootCode: randHex(16), static: static, log: log}
 }
 
+// handler routes requests. Static files are public (they hold nothing
+// private); every /api route but boot needs the token.
 func (s *server) handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.Handle("GET /", http.FileServerFS(s.static))
@@ -83,6 +87,8 @@ func (s *server) hostCheck(next http.Handler) http.Handler {
 	})
 }
 
+// securityHeaders sets a strict CSP (nothing loads from outside, no inline
+// scripts) and stops pages from being framed or cached.
 func securityHeaders(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		h := w.Header()
@@ -94,6 +100,8 @@ func securityHeaders(next http.Handler) http.Handler {
 	})
 }
 
+// auth requires the X-Token header. Any authenticated request also counts
+// as a sign of life for the idle quit.
 func (s *server) auth(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if subtle.ConstantTimeCompare([]byte(r.Header.Get("X-Token")), []byte(s.token)) != 1 {
@@ -111,6 +119,8 @@ func writeJSON(w http.ResponseWriter, code int, v any) {
 	_ = json.NewEncoder(w).Encode(v)
 }
 
+// boot trades the one-time code from the launch link for the token. The
+// code works once, so a link copied from the process list is useless.
 func (s *server) boot(w http.ResponseWriter, r *http.Request) {
 	var req struct{ Code string }
 	_ = json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<10)).Decode(&req)
@@ -127,6 +137,7 @@ func (s *server) boot(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]string{"token": s.token})
 }
 
+// info describes this machine for the page header.
 func (s *server) info(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"host": audit.LocalHostInfo(), "version": version})
 }
@@ -140,6 +151,8 @@ func (s *server) quit(w http.ResponseWriter, _ *http.Request) {
 	}
 }
 
+// scan runs one audit and streams its events as newline-delimited JSON.
+// Closing the request (Stop or Quit in the page) cancels the audit.
 func (s *server) scan(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Kind    string `json:"kind"`
@@ -194,9 +207,9 @@ func (s *server) scan(w http.ResponseWriter, r *http.Request) {
 // downloadable report.
 func (s *server) report(w http.ResponseWriter, r *http.Request) {
 	format := r.URL.Query().Get("format")
-	ext := map[string]string{"markdown": "md", "json": "json", "cbom": "cdx.json"}[format]
+	ext := map[string]string{"pdf": "pdf", "csv": "csv", "json": "json", "markdown": "md", "cbom": "cdx.json"}[format]
 	if ext == "" {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "format must be markdown, json or cbom"})
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "format must be pdf, csv, json, markdown or cbom"})
 		return
 	}
 	var req struct {
@@ -216,7 +229,7 @@ func (s *server) report(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	name := "pqc-audit-" + rep.Generated.Format("20060102-1504") + "." + ext
-	ctype := map[string]string{"md": "text/markdown; charset=utf-8"}[ext]
+	ctype := map[string]string{"md": "text/markdown; charset=utf-8", "pdf": "application/pdf", "csv": "text/csv; charset=utf-8"}[ext]
 	if ctype == "" {
 		ctype = "application/json"
 	}
@@ -225,11 +238,8 @@ func (s *server) report(w http.ResponseWriter, r *http.Request) {
 	_, _ = w.Write(buf.Bytes())
 }
 
-type kindError struct{}
-
-func (kindError) Error() string { return "unknown scan type" }
-
-var errBadKind error = kindError{}
+// errBadKind answers a scan request for anything but local, ssh or tls.
+var errBadKind = errors.New("unknown scan type")
 
 // isLoopback reports whether addr's host is a loopback address or localhost.
 func isLoopback(addr string) bool {

@@ -15,6 +15,7 @@ import (
 // ssh_config / sshd_config reading
 // ---------------------------------------------------------------------------
 
+// cfgLine is one setting from an OpenSSH config file.
 type cfgLine struct {
 	file string
 	line int
@@ -120,6 +121,7 @@ func parseDump(out string) map[string][]string {
 	return m
 }
 
+// first returns a setting's first value: the one OpenSSH uses.
 func first(m map[string][]string, k string) string {
 	if v := m[k]; len(v) > 0 {
 		return v[0]
@@ -131,8 +133,10 @@ func first(m map[string][]string, k string) string {
 // Key reporting
 // ---------------------------------------------------------------------------
 
+// planKeysTitle groups every quantum-vulnerable but acceptable SSH key.
 const planKeysTitle = "Keys that are fine today but not quantum-safe"
 
+// planKeysFix depends on whether this OpenSSH can make post-quantum keys yet.
 func (e *sysEnv) planKeysFix() string {
 	if e.mldsaKeys {
 		return "This OpenSSH supports a hybrid post-quantum key type. Once every server and git host the key is used with accepts it, replace the key:\n" +
@@ -143,6 +147,7 @@ func (e *sysEnv) planKeysFix() string {
 		"(ssh-keygen -t mldsa44-ed25519). Keep these on your migration list and replace them once you can."
 }
 
+// newKeyCmd is the command to make a replacement key.
 func (e *sysEnv) newKeyCmd(file string) string {
 	s := "ssh-keygen -t ecdsa -b 384 -f " + file
 	if e.mldsaKeys {
@@ -193,6 +198,8 @@ func (e *sysEnv) keyFixText(ctx string, k KeyInfo) (string, string) {
 			"Put the new .pub on every server and git host that has the old one, update any IdentityFile lines, then delete the old key."
 }
 
+// reportKey rates a key and reports it. ctx says what the key is for (user,
+// authkeys, host, signing, ca), which decides the fix.
 func (e *sysEnv) reportKey(r *Reporter, ctx, where string, k KeyInfo) {
 	r.Asset(keyAsset(k, where, map[string]string{"user": "ssh", "authkeys": "ssh-login", "host": "ssh-host", "signing": "git-signing", "ca": "ssh-ca"}[ctx]))
 	switch k.Rate() {
@@ -208,6 +215,7 @@ func (e *sysEnv) reportKey(r *Reporter, ctx, where string, k KeyInfo) {
 	}
 }
 
+// keyWhere describes a key's place: path, type and comment.
 func keyWhere(path string, k KeyInfo, comment string) string {
 	s := path + " (" + k.String()
 	if comment != "" {
@@ -256,6 +264,7 @@ func (e *sysEnv) checkKeyFile(r *Reporter, ctx, path string) {
 // Checks
 // ---------------------------------------------------------------------------
 
+// checkVersions is the "OpenSSH version" check.
 func (e *sysEnv) checkVersions(ctx context.Context, r *Reporter) {
 	if e.ssh == "" && e.sshd == "" {
 		r.Note("OpenSSH is not installed.")
@@ -271,6 +280,9 @@ func (e *sysEnv) checkVersions(ctx context.Context, r *Reporter) {
 	}
 }
 
+// checkSSHServer is the "SSH server settings" check. As root it reads what
+// sshd actually uses (sshd -T); otherwise it reads the config files, where a
+// +/-/^ list changes the defaults rather than replacing them.
 func (e *sysEnv) checkSSHServer(ctx context.Context, r *Reporter) {
 	cfgPath := filepath.Join(e.sshConfDir, "sshd_config")
 	if _, err := os.Stat(cfgPath); err != nil && e.sshd == "" {
@@ -443,6 +455,9 @@ func (e *sysEnv) sshG(ctx context.Context, host string) map[string][]string {
 	return parseDump(out)
 }
 
+// checkSSHClient is the "SSH client settings" check: the defaults from
+// `ssh -G`, then each Host in ~/.ssh/config that overrides them. It also
+// records which keys each Host uses, for the SSH keys check.
 func (e *sysEnv) checkSSHClient(ctx context.Context, r *Reporter) {
 	if e.ssh == "" {
 		r.Note("No ssh client on this machine.")
@@ -522,6 +537,7 @@ func (e *sysEnv) checkSSHClient(ctx context.Context, r *Reporter) {
 	}
 }
 
+// skipSSHFiles are files in ~/.ssh that are not key files.
 var skipSSHFiles = map[string]bool{
 	"config": true, "authorized_keys": true, "authorized_keys2": true, "environment": true,
 	"rc": true, "allowed_signers": true,
@@ -555,6 +571,9 @@ func (e *sysEnv) checkPrivateKeyFile(r *Reporter, path string) bool {
 	return true
 }
 
+// checkSSHKeys is the "SSH keys and known hosts" check: key files, every
+// AuthorizedKeysFile, keys used from outside ~/.ssh, ssh-agent and
+// known_hosts, for every user when run as administrator.
 func (e *sysEnv) checkSSHKeys(ctx context.Context, r *Reporter) {
 	if !e.admin {
 		r.Note("Not running as administrator, so only your own keys were checked.")

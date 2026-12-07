@@ -15,6 +15,8 @@ import (
 // GPG
 // ---------------------------------------------------------------------------
 
+// checkGPG rates the secret keys in the user's GnuPG keyring. Their uid
+// line comes after the key lines, so keys are held until it is read.
 func (e *sysEnv) checkGPG(ctx context.Context, r *Reporter) {
 	if e.gpg == "" {
 		r.Note("GnuPG is not installed.")
@@ -97,6 +99,8 @@ func (e *sysEnv) checkGPG(ctx context.Context, r *Reporter) {
 	}
 }
 
+// gpgKeyInfo maps GnuPG's algorithm numbers (RFC 4880) to a KeyInfo.
+// ElGamal is treated like DSA: both are old discrete-log keys.
 func gpgKeyInfo(algo string, bits int, curve string) KeyInfo {
 	switch algo {
 	case "1", "2", "3":
@@ -133,6 +137,7 @@ var (
 	javaProp      = regexp.MustCompile(`(?m)^\s*(java\.home|java\.version) = (.+)$`)
 )
 
+// libName finds a TLS library and its version in a version banner.
 var libName = regexp.MustCompile(`(OpenSSL|LibreSSL|BoringSSL|AWS-LC)[ /]?(\d[\w.]*)?`)
 
 // shortLib trims a version banner ("OpenSSL 3.6.3 9 Jun 2026 (Library: ...)")
@@ -169,6 +174,7 @@ func rateTLSLib(r *Reporter, program, v string) bool {
 	return true
 }
 
+// checkTLSLibs is the "TLS libraries and runtimes" check.
 func (e *sysEnv) checkTLSLibs(ctx context.Context, r *Reporter) {
 	if e.openssl != "" {
 		v, _ := run(ctx, e.openssl, "version")
@@ -284,8 +290,11 @@ func javaSecurityProp(text, key string) string {
 // Kerberos
 // ---------------------------------------------------------------------------
 
+// krbEnctypes finds the krb5.conf settings that choose encryption types.
 var krbEnctypes = regexp.MustCompile(`(?i)^\s*(allow_weak_crypto|permitted_enctypes|default_tkt_enctypes|default_tgs_enctypes|supported_enctypes)\s*=\s*(.+)$`)
 
+// checkKerberos rates krb5.conf. Kerberos is symmetric crypto, so the
+// quantum concern is key length: CNSA wants AES-256.
 func (e *sysEnv) checkKerberos(ctx context.Context, r *Reporter) {
 	files := []string{"/etc/krb5.conf", "/usr/local/etc/krb5.conf", "/opt/homebrew/etc/krb5.conf",
 		`C:\ProgramData\MIT\Kerberos5\krb5.ini`}

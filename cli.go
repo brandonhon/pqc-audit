@@ -26,6 +26,7 @@ const (
 	exitInterrupted = 130 // stopped with Ctrl+C, as shells report it
 )
 
+// scanUsage is printed by `pqc-audit scan -help`, before the flag list.
 const scanUsage = `Usage: pqc-audit scan [flags] local
        pqc-audit scan [flags] ssh  [user@]host[:port] ...
        pqc-audit scan [flags] tls  host[:port] | https://... | smtp://host ...
@@ -68,6 +69,7 @@ func isTerminal(f *os.File) bool {
 	return err == nil && fi.Mode()&os.ModeCharDevice != 0
 }
 
+// scanOpts holds the `scan` subcommand's flags.
 type scanOpts struct {
 	format, out, file string
 	verbose, noColor  bool
@@ -109,6 +111,9 @@ func parseScanArgs(args []string, stderr io.Writer) (scanOpts, []string, error) 
 	return o, pos, nil
 }
 
+// runScan runs `pqc-audit scan`: it builds every target's checks first (so a
+// typo fails before anything runs), scans remote targets a few at a time,
+// prints one report in target order and returns the exit status.
 func runScan(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	o, pos, err := parseScanArgs(args, stderr)
 	if errors.Is(err, flag.ErrHelp) {
@@ -130,6 +135,9 @@ func runScan(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	}
 	if !contains(report.Formats, o.format) && o.format != "md" {
 		return usage(fmt.Sprintf("unknown format %q: use %s", o.format, strings.Join(report.Formats, ", ")))
+	}
+	if f, ok := stdout.(*os.File); o.format == "pdf" && o.out == "" && ok && isTerminal(f) {
+		return usage("a PDF can't be shown in the terminal: add -o report.pdf")
 	}
 	targets := pos[1:]
 	if o.file != "" {

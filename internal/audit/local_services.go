@@ -17,6 +17,7 @@ import (
 	"time"
 )
 
+// listener is a listening TCP port.
 type listener struct {
 	addr string // where to connect: host:port
 	proc string // the program listening, when known
@@ -38,6 +39,7 @@ func connectAddr(host string, port int) string {
 	return net.JoinHostPort(host, strconv.Itoa(port))
 }
 
+// ssProc finds the program name in `ss -p` output.
 var ssProc = regexp.MustCompile(`users:\(\("([^"]+)"`)
 
 // parseSS reads `ss -Hltnp` output.
@@ -136,6 +138,8 @@ func parseNetstat(out string) []listener {
 	return ls
 }
 
+// listListeners lists listening TCP ports with the tool each OS has:
+// ss (or /proc/net/tcp) on Linux, lsof on macOS, netstat on Windows.
 func listListeners(ctx context.Context) ([]listener, error) {
 	switch runtime.GOOS {
 	case "linux":
@@ -178,6 +182,8 @@ func speaksTLS(ctx context.Context, addr string, timeout time.Duration) bool {
 	return err == nil
 }
 
+// checkServices is the "Listening TLS services" check: it finds which
+// local ports speak TLS and runs the website checks on them.
 func (e *sysEnv) checkServices(ctx context.Context, r *Reporter) {
 	all, err := listListeners(ctx)
 	if err != nil {

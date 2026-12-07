@@ -103,6 +103,7 @@ func (e *sysEnv) checkSOPSConfigs(r *Reporter) int {
 	return n
 }
 
+// checkAge is the "age and SOPS encryption keys" check.
 func (e *sysEnv) checkAge(_ context.Context, r *Reporter) {
 	ids := e.checkAgeIdentities(r)
 	cfgs := e.checkSOPSConfigs(r)

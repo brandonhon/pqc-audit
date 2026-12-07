@@ -12,6 +12,7 @@ const (
 	WhoOthers    = "others"    // someone else's server
 )
 
+// explanation is one row of the table below.
 type explanation struct {
 	prefix, why, who string
 }

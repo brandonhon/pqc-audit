@@ -26,6 +26,7 @@ var certDirs = []string{
 	"/etc/pki/libvirt", "/etc/cockpit/ws-certs.d", "/usr/local/etc/ssl/private",
 }
 
+// certExt lists the file extensions worth opening as PEM ("" for none).
 var certExt = map[string]bool{".pem": true, ".crt": true, ".cer": true, ".key": true, ".cert": true, "": true}
 
 const (
@@ -47,6 +48,7 @@ func pubID(pub any) string {
 	return base64.RawStdEncoding.EncodeToString(sum[:])
 }
 
+// pemFile is what one PEM file holds.
 type pemFile struct {
 	path   string
 	certs  []*x509.Certificate
@@ -54,6 +56,7 @@ type pemFile struct {
 	bundle bool
 }
 
+// readPEMFile reads the certificates and unencrypted private keys in a file.
 func readPEMFile(path string) (*pemFile, error) {
 	b, err := readSmall(path, 512<<10)
 	if err != nil {
@@ -81,6 +84,8 @@ func readPEMFile(path string) (*pemFile, error) {
 	return pf, nil
 }
 
+// privatePublic returns the public half of an unencrypted private key, or
+// nil. Encrypted keys are skipped: there is no passphrase to use.
 func privatePublic(block *pem.Block) any {
 	if block.Headers["Proc-Type"] != "" {
 		return nil
@@ -106,8 +111,11 @@ func privatePublic(block *pem.Block) any {
 	return nil
 }
 
+// kubeCertData finds the client certificates embedded in a kubeconfig.
 var kubeCertData = regexp.MustCompile(`(?m)^\s*client-certificate-data:\s*(\S+)`)
 
+// checkCertsOnDisk is the "Certificates and keys on disk" check: it rates
+// the certificates and keys servers and tools keep in the usual folders.
 func (e *sysEnv) checkCertsOnDisk(ctx context.Context, r *Reporter) {
 	var files []*pemFile
 	denied := map[string]bool{}

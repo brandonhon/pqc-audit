@@ -2,7 +2,9 @@ package report
 
 import (
 	"bytes"
+	"encoding/csv"
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -151,5 +153,64 @@ func TestTextStripsControlCharacters(t *testing.T) {
 	_ = Text(&b, rep, TextOptions{})
 	if strings.ContainsAny(b.String(), "\x1b\x07") {
 		t.Errorf("control characters reached the terminal: %q", b.String())
+	}
+}
+
+func TestCSVOneRowPerPlaceAndNoFormulas(t *testing.T) {
+	rep := New("test", "host")
+	rep.AddRun([]audit.Event{{Type: "start", Kind: "tls", Target: "a.example"},
+		{Type: "finding", Sev: audit.Fix, Title: "Weak key", Where: "=HYPERLINK(\"http://evil\")", Fix: "f", Who: "ca"},
+		{Type: "finding", Sev: audit.Fix, Title: "Weak key", Where: "b", Fix: "f", Who: "ca"},
+		{Type: "done", Summary: &audit.Summary{Fix: 1}}})
+	var b bytes.Buffer
+	if err := CSV(&b, rep); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := csv.NewReader(&b).ReadAll()
+	if err != nil || len(rows) != 3 {
+		t.Fatalf("rows %d, %v", len(rows), err)
+	}
+	if !strings.HasPrefix(rows[1][3], "'=") || rows[1][4] != "the certificate authority" {
+		t.Errorf("row: %q", rows[1])
+	}
+}
+
+func TestPDFIsWellFormed(t *testing.T) {
+	rep := New("test", "host")
+	evs := sampleEvents("a.example", true)
+	// Enough findings for several pages, and text beyond plain ASCII.
+	for i := 0; i < 60; i++ {
+		evs = append(evs, audit.Event{Type: "finding", Sev: audit.Plan, Title: fmt.Sprintf("Finding %d — “quoted” ✓", i),
+			Where: strings.Repeat("/a/very/long/path/", 12), Fix: "Do this:\n    command --flag"})
+	}
+	rep.AddRun(evs)
+	var b bytes.Buffer
+	if err := PDF(&b, rep); err != nil {
+		t.Fatal(err)
+	}
+	out := b.Bytes()
+	pages := bytes.Count(out, []byte("/Type /Page "))
+	if !bytes.HasPrefix(out, []byte("%PDF-1.4")) || !bytes.HasSuffix(out, []byte("%%EOF\n")) || pages < 2 {
+		t.Fatalf("pages %d, head %q", pages, out[:8])
+	}
+	if !bytes.Contains(out, []byte(fmt.Sprintf("Page %d of %d", pages, pages))) {
+		t.Error("missing page numbers")
+	}
+	// The xref offsets must point at the objects.
+	start := bytes.LastIndex(out, []byte("startxref\n"))
+	var xref int
+	_, _ = fmt.Sscanf(string(out[start+len("startxref\n"):]), "%d", &xref)
+	if !bytes.HasPrefix(out[xref:], []byte("xref")) {
+		t.Errorf("startxref %d doesn't point at the xref table", xref)
+	}
+}
+
+func TestWrapFitsWidth(t *testing.T) {
+	for _, s := range []string{"short", strings.Repeat("word ", 80), strings.Repeat("x", 400), "naïve café — résumé"} {
+		for _, l := range wrap(fRegular, 10, 200, s) {
+			if width(fRegular, 10, l) > 200.01 {
+				t.Errorf("line %q is %.1f wide", l, width(fRegular, 10, l))
+			}
+		}
 	}
 }

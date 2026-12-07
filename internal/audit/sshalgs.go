@@ -27,7 +27,10 @@ func hasAlg(list string, names ...string) bool {
 	return false
 }
 
+// isPQKex reports whether an SSH key exchange is post-quantum.
 func isPQKex(a string) bool { return strings.Contains(a, "mlkem") || strings.Contains(a, "sntrup") }
+
+// splitList splits a comma-separated algorithm list.
 func splitList(s string) []string {
 	var out []string
 	for _, a := range strings.Split(s, ",") {
@@ -49,6 +52,7 @@ type algScope struct {
 	recKex  string
 }
 
+// fix is the fix text for changing a setting in this scope.
 func (s algScope) fix(setting string) string {
 	f := s.howTo + "\n    " + setting
 	if s.after != "" {
@@ -57,6 +61,8 @@ func (s algScope) fix(setting string) string {
 	return f
 }
 
+// checkKex rates a key exchange list: weak entries, no post-quantum one, a
+// post-quantum one that isn't preferred, or only sntrup761 (not NIST's ML-KEM).
 func checkKex(r *Reporter, s algScope, list string) {
 	algs := splitList(list)
 	if len(algs) == 0 {
@@ -108,6 +114,7 @@ func checkKex(r *Reporter, s algScope, list string) {
 	}
 }
 
+// checkSigAlgs rates a signature algorithm list such as PubkeyAcceptedAlgorithms.
 func checkSigAlgs(r *Reporter, s algScope, setting, list string) {
 	var sha1, dss, p256 bool
 	for _, a := range splitList(list) {
@@ -136,6 +143,7 @@ func checkSigAlgs(r *Reporter, s algScope, setting, list string) {
 	}
 }
 
+// checkCiphers flags CBC, 3DES and other outdated ciphers.
 func checkCiphers(r *Reporter, s algScope, list string) {
 	var bad []string
 	for _, a := range splitList(list) {
@@ -153,6 +161,7 @@ func checkCiphers(r *Reporter, s algScope, list string) {
 	}
 }
 
+// checkMACs flags broken MACs, and SHA-1 ones as plan-for-later.
 func checkMACs(r *Reporter, s algScope, list string) {
 	var bad, old []string
 	for _, a := range splitList(list) {
@@ -175,6 +184,7 @@ func checkMACs(r *Reporter, s algScope, list string) {
 	}
 }
 
+// opensshVer finds the OpenSSH version in `ssh -V` output or a server banner.
 var opensshVer = regexp.MustCompile(`OpenSSH_(?:for_Windows_)?(\d+)\.(\d+)[^\s,]*`)
 
 // opensshVersion returns e.g. ("OpenSSH_9.6p1", 906) or ("", 0).
@@ -188,6 +198,8 @@ func opensshVersion(s string) (string, int) {
 	return m[0], maj*100 + min
 }
 
+// checkOpenSSHVersion rates an OpenSSH version: 9.9 added ML-KEM, and
+// anything before 8.5 has no post-quantum key exchange at all.
 func checkOpenSSHVersion(r *Reporter, who, raw, upgradeWhere string) {
 	v, n := opensshVersion(raw)
 	switch {
