@@ -21,6 +21,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"golang.org/x/crypto/ssh"
 )
@@ -257,6 +258,11 @@ func TestSSHProbeAgainstFakeServer(t *testing.T) {
 				return
 			}
 			_, _ = c.Write(pkt)
+			// Read until the client hangs up before closing: closing with
+			// its banner still unread makes Windows reset the connection,
+			// which throws away the reply before the client reads it.
+			_ = c.SetReadDeadline(time.Now().Add(10 * time.Second))
+			_, _ = io.Copy(io.Discard, c)
 			_ = c.Close()
 		}
 	}()
