@@ -67,7 +67,9 @@ Over SSH on a headless server, use `-no-browser` and forward the port:
 | `-no-browser` | Print the private link instead of opening a browser |
 | `-addr 127.0.0.1:7720` | Loopback address. If the default port is busy, another one is picked |
 | `-idle-quit 5m` | Quit this long after the last browser tab closed (`0`: never) |
-| `-version` | Print the version |
+| `-version` | Print the version (or `pqc-audit version`) |
+
+`pqc-audit -help` (or `pqc-audit help`) prints these options.
 
 ## Command line
 
@@ -84,12 +86,16 @@ pqc-audit scan -f hosts.txt -format cbom -o inventory.cdx.json tls
 
 | Flag | Meaning |
 |---|---|
-| `-format` | `text` (default), `pdf`, `csv`, `json`, `markdown` or `cbom` (CycloneDX 1.6 cryptography bill of materials). A PDF needs `-o` |
+| `-format` | `text` (default), `pdf`, `csv`, `json`, `markdown` or `cbom` (CycloneDX 1.6 cryptography bill of materials). A PDF needs `-o` unless the output is redirected |
 | `-o FILE` | Write the report to a file |
 | `-f FILE` | Read more targets from a file, one per line (`-` for standard input; `#` starts a comment) |
 | `-verbose` | Text format: also list passed checks and notes |
 | `-git-remotes` | Local: also check the SSH servers your git remotes point at |
 | `-parallel 4` | Remote targets scanned at once |
+| `-no-color` | Text format: no colors |
+
+`pqc-audit scan -help` (or `pqc-audit help scan`) prints these options with
+examples.
 
 Exit status: `0` nothing must be fixed, `1` something must be fixed, `2` usage
 error, `3` a target could not be reached (and nothing must be fixed), `130`
