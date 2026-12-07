@@ -6,7 +6,7 @@ import (
 	"sort"
 	"time"
 
-	"pqc-audit/internal/audit"
+	"github.com/brandonhon/pqc-audit/internal/audit"
 )
 
 // Finding is one problem and every place it was found.

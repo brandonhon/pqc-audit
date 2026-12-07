@@ -7,7 +7,7 @@ import (
 	"sort"
 	"strings"
 
-	"pqc-audit/internal/audit"
+	"github.com/brandonhon/pqc-audit/internal/audit"
 )
 
 // The PDF report puts what matters first. Page 1 answers "how bad is it and

@@ -19,8 +19,8 @@ import (
 	"syscall"
 	"time"
 
-	"pqc-audit/internal/audit"
-	"pqc-audit/web"
+	"github.com/brandonhon/pqc-audit/internal/audit"
+	"github.com/brandonhon/pqc-audit/web"
 )
 
 // version is set at build time (-ldflags "-X main.version=...").

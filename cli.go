@@ -13,8 +13,8 @@ import (
 	"sync"
 	"syscall"
 
-	"pqc-audit/internal/audit"
-	"pqc-audit/internal/report"
+	"github.com/brandonhon/pqc-audit/internal/audit"
+	"github.com/brandonhon/pqc-audit/internal/report"
 )
 
 // Exit codes for `pqc-audit scan`.

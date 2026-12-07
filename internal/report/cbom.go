@@ -9,7 +9,7 @@ import (
 	"strings"
 	"time"
 
-	"pqc-audit/internal/audit"
+	"github.com/brandonhon/pqc-audit/internal/audit"
 )
 
 // CycloneDX 1.6 CBOM (cryptography bill of materials) shapes. Only the

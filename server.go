@@ -16,8 +16,8 @@ import (
 	"sync/atomic"
 	"time"
 
-	"pqc-audit/internal/audit"
-	"pqc-audit/internal/report"
+	"github.com/brandonhon/pqc-audit/internal/audit"
+	"github.com/brandonhon/pqc-audit/internal/report"
 )
 
 // server serves the UI and the audit API on loopback. The API needs a

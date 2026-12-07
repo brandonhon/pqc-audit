@@ -1,4 +1,4 @@
-module pqc-audit
+module github.com/brandonhon/pqc-audit
 
 go 1.26.0
 

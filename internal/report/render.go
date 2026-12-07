@@ -7,7 +7,7 @@ import (
 	"io"
 	"strings"
 
-	"pqc-audit/internal/audit"
+	"github.com/brandonhon/pqc-audit/internal/audit"
 )
 
 // whoLabel names who can fix a finding, when it isn't the reader.

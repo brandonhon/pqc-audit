@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"pqc-audit/internal/audit"
+	"github.com/brandonhon/pqc-audit/internal/audit"
 )
 
 func sampleEvents(target string, done bool) []audit.Event {

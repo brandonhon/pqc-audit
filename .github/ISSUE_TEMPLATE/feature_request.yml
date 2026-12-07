@@ -1,0 +1,11 @@
+name: Feature request
+description: A check, format or improvement you'd like
+labels: [enhancement]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What would you like?
+      description: For a new check, say what it looks at and how it should be rated.
+    validations:
+      required: true

@@ -1,4 +1,17 @@
-# pqc-audit
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/icons/logo-on-dark.svg">
+    <img src="assets/icons/logo.svg" alt="PQC Audit" height="56">
+  </picture>
+</p>
+
+<p align="center">
+  <a href="https://github.com/brandonhon/pqc-audit/actions/workflows/ci.yml"><img src="https://github.com/brandonhon/pqc-audit/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-blue" alt="License: Apache-2.0"></a>
+  <a href="https://brandonhon.github.io/pqc-audit/"><img src="https://img.shields.io/badge/site-pqc--audit-3D4FD6" alt="Website"></a>
+</p>
+
+# PQC Audit
 
 Finds the cryptography a quantum computer will break, on this computer, an SSH
 server or a website, and says exactly what to change.
@@ -8,9 +21,24 @@ post-quantum cryptography now (CNSA 2.0), with CNSA 1.0 as the interim floor.
 It is a single binary for Linux, macOS and Windows that opens in your browser.
 Results stream in as each check finishes.
 
+## Install
+
+Download the binary for your system from the
+[latest release](https://github.com/brandonhon/pqc-audit/releases/latest)
+(check it against `SHA256SUMS`), or build it with Go:
+
 ```sh
-make build && ./dist/pqc-audit       # opens your browser
-sudo ./dist/pqc-audit -no-browser    # as root: also sshd -T and every user's keys
+go install github.com/brandonhon/pqc-audit@latest
+```
+
+Or from a clone: `make build`, then run `./dist/pqc-audit`.
+
+## Use
+
+```sh
+pqc-audit                       # opens your browser
+sudo pqc-audit -no-browser      # as root: also sshd -T and every user's keys
+pqc-audit scan tls example.com  # in the terminal, no browser
 ```
 
 Stop it with **Quit** in the page or Ctrl+C in the terminal. It also quits by
@@ -131,3 +159,9 @@ Keys with a post-quantum algorithm, such as OpenSSH's `mldsa44-ed25519`, pass.
 - The only outbound connections are to the servers you choose to scan, and
   to your git servers if you turn that option on. The listening-services
   check connects only to this machine.
+
+## License
+
+Apache License 2.0; see [LICENSE](LICENSE). Report security issues as
+described in [SECURITY.md](SECURITY.md); contributions are welcome, see
+[CONTRIBUTING.md](CONTRIBUTING.md).
