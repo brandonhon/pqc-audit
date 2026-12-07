@@ -33,13 +33,19 @@ Over SSH on a headless server, use `-no-browser` and forward the port:
 | Check | What it looks at |
 |---|---|
 | OpenSSH version | Is ML-KEM available (OpenSSH 9.9 or newer)? |
-| SSH server | `sshd -T` as root, or `sshd_config` (with Include) otherwise: KexAlgorithms, PubkeyAccepted/HostKey algorithms, Ciphers, MACs, host keys, TrustedUserCAKeys |
-| SSH client | `ssh -G` for the defaults and for each `Host` in `~/.ssh/config` |
-| SSH keys | `~/.ssh` keys and `authorized_keys`, for every user when run as root/admin |
-| Git | `core.sshCommand`, SSH commit signing keys, `GIT_SSH_COMMAND` |
-| TLS libraries | Does OpenSSL have ML-KEM (3.5 or newer)? Also the RHEL crypto-policy and the Windows Schannel protocol switches |
-| Web server TLS | nginx and Apache `ssl_protocols`/`SSLProtocol`, explicit group lists that turn ML-KEM off, and the certificates they use (plus Let's Encrypt) |
+| SSH server | `sshd -T` as root, or `sshd_config` (with Include) otherwise: KexAlgorithms, PubkeyAccepted/HostKey algorithms, Ciphers, MACs, host keys, TrustedUserCAKeys. `Match` blocks are always read from the files |
+| SSH client | `ssh -G` for the defaults and for each `Host` in `~/.ssh/config`, including which keys each Host uses |
+| SSH keys and known hosts | `~/.ssh` keys, `IdentityFile` keys elsewhere, `AuthorizedKeysFile` wherever it points (including `%u`/`%h`), keys loaded in `ssh-agent`, and `known_hosts` servers with weak host keys. Every user is checked when run as root/admin |
+| Git | `core.sshCommand`, SSH commit signing and remotes in global config and in every repository under your home folder |
+| Git servers (opt-in) | Connects to the SSH servers your remotes point at, resolving `~/.ssh/config` aliases, and reads their key exchange offer |
+| TLS libraries and runtimes | OpenSSL, plus the TLS library Python, Node and curl actually use. Java: ML-KEM (JDK 24+) and `jdk.tls.disabledAlgorithms`. Also the RHEL crypto policy and Windows Schannel switches |
+| Server TLS settings | Protocol versions, group lists that turn ML-KEM off, and certificates for nginx, Apache, HAProxy, Caddy, Traefik, Postfix, Dovecot, PostgreSQL and MySQL/MariaDB. Debian `*-available` files that aren't enabled are skipped |
+| Listening TLS services | Every listening TCP port (`ss`, `/proc/net/tcp`, `lsof` or `netstat`). Ports that answer TLS get the full website check |
+| VPN and IPsec | WireGuard peers without a `PresharedKey` (wg-quick and NetworkManager), strongSwan/Libreswan proposals (weak DH, DES/3DES/MD5, no ML-KEM), OpenVPN TLS versions, groups, ciphers, HMAC and static-key mode |
+| Certificates and keys on disk | `/etc/ssl/private`, `/etc/pki/tls`, Let's Encrypt, Kubernetes/k3s PKI, Docker, IPsec and libvirt certificates and keys, `~/.docker`, kubeconfig client certificates, the Windows certificate store and macOS keychains |
+| Package and firmware signing | APT and RPM repository signing keys, and UEFI Secure Boot `db` and Machine Owner Keys (read from efivars on Linux, `Get-SecureBootUEFI` on Windows) |
 | GPG | Secret keys and their algorithms |
+| Kerberos | `allow_weak_crypto` and DES, 3DES or RC4 encryption types in `krb5.conf` |
 
 **SSH server (remote).** It reads the server's key exchange offer and host
 keys. It never logs in.
@@ -70,4 +76,6 @@ Keys with a post-quantum algorithm, such as OpenSSH's `mldsa44-ed25519`, pass.
 - It refuses requests whose Host isn't its own loopback address, which stops
   DNS rebinding.
 - A strict CSP is set and the page loads nothing from outside.
-- The only outbound connections are to the servers you choose to scan.
+- The only outbound connections are to the servers you choose to scan, and
+  to your git servers if you turn that option on. The listening-services
+  check connects only to this machine.

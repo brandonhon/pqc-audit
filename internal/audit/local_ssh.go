@@ -191,6 +191,15 @@ func keyWhere(path string, k KeyInfo, comment string) string {
 	return s + ")"
 }
 
+// keyWhereUsed is keyWhere plus the ssh config Host entries that use the key.
+func (e *sysEnv) keyWhereUsed(path string, k KeyInfo, comment string) string {
+	s := keyWhere(path, k, comment)
+	if uses := e.keyUses[strings.TrimSuffix(path, ".pub")]; len(uses) > 0 {
+		s += ", used for " + strings.Join(uses, ", ")
+	}
+	return s
+}
+
 // checkKeyFile rates every key in a public key file (or authorized_keys).
 func (e *sysEnv) checkKeyFile(r *Reporter, ctx, path string) {
 	b, err := os.ReadFile(path)
@@ -208,7 +217,10 @@ func (e *sysEnv) checkKeyFile(r *Reporter, ctx, path string) {
 			continue
 		}
 		found = true
-		e.reportKey(r, ctx, keyWhere(path, k, comment), k)
+		if ctx == "user" {
+			e.seenKeys[k.FP] = true
+		}
+		e.reportKey(r, ctx, e.keyWhereUsed(path, k, comment), k)
 	}
 	if !found && ctx != "authkeys" {
 		r.Review("Key file could not be read", path, "It's empty or not a key. Check it with: ssh-keygen -l -f "+path)
@@ -324,6 +336,13 @@ func (e *sysEnv) checkSSHServer(ctx context.Context, r *Reporter) {
 		checkMACs(r, sc, v)
 	}
 
+	// AuthorizedKeysFile decides which files the SSH keys check reads.
+	e.authKeysFiles = strings.Fields(first(cfg, "authorizedkeysfile"))
+	if len(e.authKeysFiles) == 0 {
+		e.authKeysFiles = []string{".ssh/authorized_keys", ".ssh/authorized_keys2"}
+	}
+	e.checkMatchBlocks(r, s, lines)
+
 	// Host keys
 	hostKeys := cfg["hostkey"]
 	if len(hostKeys) == 0 {
@@ -340,6 +359,37 @@ func (e *sysEnv) checkSSHServer(ctx context.Context, r *Reporter) {
 	}
 	if ca := first(cfg, "trustedusercakeys"); ca != "" && ca != "none" {
 		e.checkKeyFile(r, "ca", ca)
+	}
+}
+
+// checkMatchBlocks checks the settings sshd allows inside Match blocks.
+// `sshd -T` only prints the global settings, so these are always read from
+// the files.
+func (e *sysEnv) checkMatchBlocks(r *Reporter, s algScope, lines []cfgLine) {
+	match := ""
+	for _, l := range lines {
+		if l.key == "match" {
+			match = l.val
+			continue
+		}
+		if match == "" {
+			continue
+		}
+		where := fmt.Sprintf("%s line %d (in Match %s)", l.file, l.line, match)
+		val := strings.TrimLeft(l.val, "+-^")
+		partial := val != l.val
+		switch l.key {
+		case "pubkeyacceptedalgorithms", "pubkeyacceptedkeytypes", "hostbasedacceptedalgorithms", "casignaturealgorithms":
+			sc := s
+			sc.where, sc.partial = where, partial
+			checkSigAlgs(r, sc, l.key, val)
+		case "trustedusercakeys":
+			if val != "none" {
+				e.checkKeyFile(r, "ca", val)
+			}
+		case "authorizedkeysfile":
+			e.authKeysFiles = append(e.authKeysFiles, strings.Fields(val)...)
+		}
 	}
 }
 
@@ -395,6 +445,8 @@ func (e *sysEnv) checkSSHClient(ctx context.Context, r *Reporter) {
 			}
 		}
 	}
+	sshDir := filepath.Join(e.home, ".ssh") + string(filepath.Separator)
+	extra := map[string]bool{}
 	for _, h := range hosts {
 		if ctx.Err() != nil {
 			return
@@ -402,6 +454,24 @@ func (e *sysEnv) checkSSHClient(ctx context.Context, r *Reporter) {
 		hc := e.sshG(ctx, h)
 		if hc == nil {
 			continue
+		}
+		for _, idf := range hc["identityfile"] {
+			idf = expandHome(strings.ReplaceAll(idf, "%d", e.home), e.home)
+			if strings.Contains(idf, "%") {
+				continue // per-connection tokens: can't resolve here
+			}
+			if _, err := os.Stat(idf); err != nil {
+				if _, err := os.Stat(idf + ".pub"); err != nil {
+					continue
+				}
+			}
+			if !contains(e.keyUses[idf], "Host "+h) {
+				e.keyUses[idf] = append(e.keyUses[idf], "Host "+h)
+			}
+			if !strings.HasPrefix(idf, sshDir) && !extra[idf] {
+				extra[idf] = true
+				e.extraKeys = append(e.extraKeys, idf)
+			}
 		}
 		hs := s
 		hs.where = userCfg + " (Host " + h + ")"
@@ -422,55 +492,171 @@ var skipSSHFiles = map[string]bool{
 	"rc": true, "allowed_signers": true,
 }
 
+func contains(list []string, v string) bool {
+	for _, x := range list {
+		if x == v {
+			return true
+		}
+	}
+	return false
+}
+
+// checkPrivateKeyFile rates a private key that has no .pub next to it.
+func (e *sysEnv) checkPrivateKeyFile(r *Reporter, path string) bool {
+	b, err := readSmall(path, 64<<10)
+	if err != nil || !strings.Contains(string(b[:min(len(b), 100)]), "PRIVATE KEY") {
+		return false
+	}
+	k, err := ParsePrivateKey(b)
+	if err != nil {
+		r.Review("Key file could not be read", path+" ("+err.Error()+")",
+			"Write its public half next to it so it can be checked: ssh-keygen -y -f "+path+" > "+path+".pub")
+		return true
+	}
+	if k.FP != "" {
+		e.seenKeys[k.FP] = true
+	}
+	e.reportKey(r, "user", e.keyWhereUsed(path, k, ""), k)
+	return true
+}
+
 func (e *sysEnv) checkSSHKeys(ctx context.Context, r *Reporter) {
 	if !e.admin {
 		r.Note("Not running as administrator, so only your own keys were checked.")
 	}
 	total := 0
-	for _, home := range e.homes {
-		dir := filepath.Join(home, ".ssh")
-		ents, err := os.ReadDir(dir)
-		if err != nil {
-			continue
-		}
-		for _, d := range ents {
-			name := d.Name()
-			path := filepath.Join(dir, name)
-			if d.IsDir() || skipSSHFiles[name] || strings.HasPrefix(name, "known_hosts") ||
-				strings.HasPrefix(name, "config") {
-				continue
-			}
-			if strings.HasSuffix(name, ".pub") {
-				total++
-				e.checkKeyFile(r, "user", path)
-				continue
-			}
-			if _, err := os.Stat(path + ".pub"); err == nil {
-				continue // rated through its .pub
-			}
-			b, err := os.ReadFile(path)
-			if err != nil || len(b) > 64<<10 || !strings.Contains(string(b[:min(len(b), 100)]), "PRIVATE KEY") {
-				continue
-			}
-			total++
-			k, err := ParsePrivateKey(b)
-			if err != nil {
-				r.Review("Key file could not be read", path+" ("+err.Error()+")",
-					"Write its public half next to it so it can be checked: ssh-keygen -y -f "+path+" > "+path+".pub")
-				continue
-			}
-			e.reportKey(r, "user", keyWhere(path, k, ""), k)
-		}
-		for _, ak := range []string{"authorized_keys", "authorized_keys2"} {
-			if fi, err := os.Stat(filepath.Join(dir, ak)); err == nil && fi.Size() > 0 {
-				e.checkKeyFile(r, "authkeys", filepath.Join(dir, ak))
+	authFiles := e.authKeysFiles
+	if len(authFiles) == 0 {
+		authFiles = []string{".ssh/authorized_keys", ".ssh/authorized_keys2"}
+	}
+	seenAuth := map[string]bool{}
+	for _, u := range e.users {
+		dir := filepath.Join(u.home, ".ssh")
+		if ents, err := os.ReadDir(dir); err == nil {
+			for _, d := range ents {
+				name := d.Name()
+				path := filepath.Join(dir, name)
+				if d.IsDir() || skipSSHFiles[name] || strings.HasPrefix(name, "known_hosts") || strings.HasPrefix(name, "config") {
+					continue
+				}
+				if strings.HasSuffix(name, ".pub") {
+					total++
+					e.checkKeyFile(r, "user", path)
+					continue
+				}
+				if _, err := os.Stat(path + ".pub"); err == nil {
+					continue // rated through its .pub
+				}
+				if e.checkPrivateKeyFile(r, path) {
+					total++
+				}
 			}
 		}
+		// authorized_keys, wherever AuthorizedKeysFile puts them.
+		for _, pat := range authFiles {
+			if pat == "none" {
+				continue
+			}
+			p := strings.NewReplacer("%%", "%", "%h", u.home, "%u", u.name, "%U", "").Replace(pat)
+			p = strings.ReplaceAll(p, "__PROGRAMDATA__", filepath.Dir(e.sshConfDir))
+			p = expandHome(p, u.home)
+			if !filepath.IsAbs(p) {
+				p = filepath.Join(u.home, p)
+			}
+			if seenAuth[p] {
+				continue
+			}
+			seenAuth[p] = true
+			if fi, err := os.Stat(p); err == nil && fi.Size() > 0 {
+				e.checkKeyFile(r, "authkeys", p)
+			}
+		}
+		e.checkKnownHosts(r, filepath.Join(dir, "known_hosts"))
 	}
 	if runtime.GOOS == "windows" && e.admin {
 		e.checkKeyFile(r, "authkeys", filepath.Join(e.sshConfDir, "administrators_authorized_keys"))
 	}
+	e.checkKnownHosts(r, filepath.Join(e.sshConfDir, "ssh_known_hosts"))
+
+	// IdentityFile keys that live outside ~/.ssh.
+	for _, idf := range e.extraKeys {
+		total++
+		if _, err := os.Stat(idf + ".pub"); err == nil {
+			e.checkKeyFile(r, "user", idf+".pub")
+		} else {
+			e.checkPrivateKeyFile(r, idf)
+		}
+	}
+	total += e.checkAgent(ctx, r)
 	if total == 0 {
 		r.Note("No SSH keys found.")
 	}
+}
+
+// checkKnownHosts flags servers you trust whose host keys are below the
+// CNSA 1.0 floor. Ed25519 and other quantum-vulnerable keys are the norm
+// today, so only the weak ones are listed.
+func (e *sysEnv) checkKnownHosts(r *Reporter, path string) {
+	b, err := readSmall(path, 8<<20)
+	if err != nil {
+		return
+	}
+	weak := 0
+	for i, l := range strings.Split(string(b), "\n") {
+		l = strings.TrimSpace(l)
+		if l == "" || strings.HasPrefix(l, "#") || strings.HasPrefix(l, "@revoked") {
+			continue
+		}
+		ca := strings.HasPrefix(l, "@cert-authority")
+		f := strings.Fields(strings.TrimPrefix(l, "@cert-authority"))
+		if len(f) < 3 {
+			continue
+		}
+		k, _, err := ParseKeyLine(strings.Join(f[1:], " "))
+		if err != nil || k.Rate() != Fix {
+			continue
+		}
+		host := f[0]
+		if strings.HasPrefix(host, "|1|") {
+			host = "hashed host name"
+		}
+		if ca {
+			host = "certificate authority for " + host
+		}
+		weak++
+		r.Review("Servers you trust that use weak host keys (known_hosts)",
+			fmt.Sprintf("%s line %d: %s (%s)", path, i+1, host, k),
+			"These servers offer DSA, RSA under 3072, or ECDSA P-256 host keys. Ask their admins to switch to stronger keys,\n"+
+				"or remove entries for servers you no longer use:\n    ssh-keygen -R <host>")
+	}
+	if weak == 0 {
+		r.Pass("No weak host keys in " + path)
+	}
+}
+
+// checkAgent rates keys loaded in ssh-agent that weren't already rated from
+// files. It returns how many keys the agent holds.
+func (e *sysEnv) checkAgent(ctx context.Context, r *Reporter) int {
+	add := lookPath("ssh-add", filepath.Join(os.Getenv("SystemRoot"), "System32", "OpenSSH", "ssh-add.exe"))
+	if add == "" || (runtime.GOOS != "windows" && os.Getenv("SSH_AUTH_SOCK") == "") {
+		return 0
+	}
+	out, err := run(ctx, add, "-L")
+	if err != nil {
+		return 0 // no agent, or no keys in it
+	}
+	n := 0
+	for _, l := range strings.Split(out, "\n") {
+		k, comment, err := ParseKeyLine(l)
+		if err != nil {
+			continue
+		}
+		n++
+		if e.seenKeys[k.FP] {
+			continue
+		}
+		e.seenKeys[k.FP] = true
+		e.reportKey(r, "user", keyWhere("ssh-agent", k, comment), k)
+	}
+	return n
 }

@@ -5,7 +5,7 @@ const LABEL = { fix: "Must fix", review: "Should review", plan: "Plan for later"
 const MODES = {
   local: {
     button: "Run audit",
-    hint: "Checks OpenSSH, SSH keys, git signing, TLS libraries, web server configs and GPG keys on this computer.",
+    hint: "Checks SSH, git, TLS libraries and server settings, listening TLS services, VPNs, certificates, package and firmware signing keys, GPG and Kerberos.",
   },
   ssh: {
     button: "Scan server",
@@ -109,6 +109,7 @@ function setMode(k) {
   for (const b of document.querySelectorAll(".modes button")) b.setAttribute("aria-checked", String(b.dataset.kind === k));
   const input = $("#target");
   input.hidden = k === "local";
+  $("#git-remotes-option").hidden = k !== "local";
   input.placeholder = m.placeholder || "";
   $("#target-label").textContent = m.label || "";
   $("#run").textContent = m.button;
@@ -411,6 +412,7 @@ function setRunning(on) {
   btn.textContent = on ? "Stop" : MODES[kind].button;
   for (const b of document.querySelectorAll(".modes button")) b.disabled = on;
   $("#target").disabled = on;
+  $("#git-remotes").disabled = on;
 }
 
 async function scan() {
@@ -428,7 +430,7 @@ async function scan() {
   setRunning(true);
   let summary = null, stopped = false;
   try {
-    const res = await api("api/scan", { method: "POST", body: JSON.stringify({ kind, target }), signal: controller.signal });
+    const res = await api("api/scan", { method: "POST", body: JSON.stringify({ kind, target, options: { gitRemotes: kind === "local" && $("#git-remotes").checked } }), signal: controller.signal });
     if (!res) return;
     if (!res.ok) {
       const body = await res.json().catch(() => ({}));

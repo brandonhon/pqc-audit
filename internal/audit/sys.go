@@ -3,6 +3,7 @@ package audit
 import (
 	"bufio"
 	"context"
+	"io/fs"
 	"os"
 	"os/exec"
 	"os/user"
@@ -12,12 +13,27 @@ import (
 	"time"
 )
 
+// LocalOptions are the choices the person makes for a local audit.
+type LocalOptions struct {
+	GitRemotes bool // also connect to the SSH servers git remotes point at
+	SelfPort   int  // this program's own port, skipped when probing local services
+}
+
+type userHome struct{ name, home string }
+
 // sysEnv is what the local checks need to know about this machine.
 type sysEnv struct {
+	opts       LocalOptions
 	admin      bool
-	user, home string   // the person running the audit (SUDO_USER under sudo)
-	homes      []string // every user's home when admin, else just home
-	sshConfDir string   // /etc/ssh, or %PROGRAMDATA%\ssh on Windows
+	user, home string     // the person running the audit (SUDO_USER under sudo)
+	users      []userHome // every user when admin, else just the person running it
+	sshConfDir string     // /etc/ssh, or %PROGRAMDATA%\ssh on Windows
+
+	authKeysFiles []string            // AuthorizedKeysFile patterns from sshd
+	keyUses       map[string][]string // private key path -> "Host x" entries that use it
+	extraKeys     []string            // IdentityFile keys outside ~/.ssh
+	seenKeys      map[string]bool     // fingerprints already rated
+	gitHosts      map[string][]string // ssh host alias from git remotes -> repos
 
 	ssh, sshd, keygen, git, openssl, gpg string
 	recKex                               string // recommended KexAlgorithms this ssh supports
@@ -58,8 +74,9 @@ func IsAdmin() bool {
 	return os.Geteuid() == 0
 }
 
-func newSysEnv(ctx context.Context) *sysEnv {
-	e := &sysEnv{admin: IsAdmin(), sshConfDir: "/etc/ssh"}
+func newSysEnv(ctx context.Context, opts LocalOptions) *sysEnv {
+	e := &sysEnv{opts: opts, admin: IsAdmin(), sshConfDir: "/etc/ssh",
+		keyUses: map[string][]string{}, seenKeys: map[string]bool{}, gitHosts: map[string][]string{}}
 	if u, err := user.Current(); err == nil {
 		e.user, e.home = u.Username, u.HomeDir
 	}
@@ -75,9 +92,9 @@ func newSysEnv(ctx context.Context) *sysEnv {
 		}
 		e.sshConfDir = filepath.Join(pd, "ssh")
 	}
-	e.homes = []string{e.home}
+	e.users = []userHome{{e.user, e.home}}
 	if e.admin {
-		e.homes = allHomes(e.home)
+		e.users = allUsers(e.user, e.home)
 	}
 
 	sys32 := filepath.Join(os.Getenv("SystemRoot"), "System32", "OpenSSH")
@@ -109,10 +126,10 @@ func newSysEnv(ctx context.Context) *sysEnv {
 	return e
 }
 
-func allHomes(self string) []string {
+func allUsers(selfName, selfHome string) []userHome {
 	seen := map[string]bool{}
-	var homes []string
-	add := func(h string) {
+	var users []userHome
+	add := func(name, h string) {
 		if h == "" || h == "/" || seen[h] {
 			return
 		}
@@ -120,40 +137,97 @@ func allHomes(self string) []string {
 			return
 		}
 		seen[h] = true
-		homes = append(homes, h)
+		users = append(users, userHome{name, h})
 	}
-	add(self)
+	add(selfName, selfHome)
 	switch runtime.GOOS {
 	case "windows":
-		ents, _ := os.ReadDir(filepath.Join(os.Getenv("SystemDrive")+`\`, "Users"))
+		root := filepath.Join(os.Getenv("SystemDrive")+`\`, "Users")
+		ents, _ := os.ReadDir(root)
 		for _, d := range ents {
 			if n := d.Name(); d.IsDir() && n != "Public" && !strings.HasPrefix(n, "Default") && n != "All Users" {
-				add(filepath.Join(os.Getenv("SystemDrive")+`\`, "Users", n))
+				add(n, filepath.Join(root, n))
 			}
 		}
 	case "darwin":
 		ents, _ := os.ReadDir("/Users")
 		for _, d := range ents {
 			if d.IsDir() && d.Name() != "Shared" && !strings.HasPrefix(d.Name(), ".") {
-				add(filepath.Join("/Users", d.Name()))
+				add(d.Name(), filepath.Join("/Users", d.Name()))
 			}
 		}
-		add("/var/root")
+		add("root", "/var/root")
 	default:
 		f, err := os.Open("/etc/passwd")
 		if err != nil {
-			return homes
+			return users
 		}
 		defer func() { _ = f.Close() }()
 		sc := bufio.NewScanner(f)
 		for sc.Scan() {
 			p := strings.Split(sc.Text(), ":")
 			if len(p) >= 6 && strings.HasPrefix(p[5], "/") {
-				add(p[5])
+				add(p[0], p[5])
 			}
 		}
 	}
-	return homes
+	return users
+}
+
+// expandHome turns ~/x into a path under home.
+func expandHome(p, home string) string {
+	if p == "~" {
+		return home
+	}
+	if strings.HasPrefix(p, "~/") || strings.HasPrefix(p, `~\`) {
+		return filepath.Join(home, p[2:])
+	}
+	return p
+}
+
+// readSmall reads a regular file up to limit bytes; larger files are skipped.
+func readSmall(path string, limit int64) ([]byte, error) {
+	fi, err := os.Stat(path)
+	if err != nil {
+		return nil, err
+	}
+	if !fi.Mode().IsRegular() || fi.Size() > limit {
+		return nil, os.ErrInvalid
+	}
+	return os.ReadFile(path)
+}
+
+// walkFiles calls fn for each regular file under root, at most depth
+// directories down. root may also be a single file. Unreadable parts are skipped.
+func walkFiles(ctx context.Context, root string, depth int, fn func(path string)) {
+	base := strings.Count(filepath.Clean(root), string(filepath.Separator))
+	_ = filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
+		if err != nil || ctx.Err() != nil {
+			return nil
+		}
+		if d.IsDir() {
+			if strings.Count(p, string(filepath.Separator))-base >= depth {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if d.Type()&fs.ModeSymlink != 0 {
+			if fi, err := os.Stat(p); err != nil || !fi.Mode().IsRegular() {
+				return nil
+			}
+		}
+		fn(p)
+		return nil
+	})
+}
+
+// permNote says a path exists but couldn't be read, and why that may be.
+func (e *sysEnv) permNote(r *Reporter, path string) {
+	if e.admin {
+		r.Note("Could not read " + path + ".")
+	} else {
+		r.Note("Could not read " + path + ". Run as administrator to include it.")
+	}
 }
 
 // HostInfo describes this machine for the UI header.

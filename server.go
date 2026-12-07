@@ -122,8 +122,11 @@ func (s *server) quit(w http.ResponseWriter, _ *http.Request) {
 
 func (s *server) scan(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		Kind   string `json:"kind"`
-		Target string `json:"target"`
+		Kind    string `json:"kind"`
+		Target  string `json:"target"`
+		Options struct {
+			GitRemotes bool `json:"gitRemotes"`
+		} `json:"options"`
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4<<10)).Decode(&req); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "bad request"})
@@ -134,7 +137,8 @@ func (s *server) scan(w http.ResponseWriter, r *http.Request) {
 	var err error
 	switch req.Kind {
 	case "local":
-		checks, target = audit.LocalChecks(), audit.LocalHostInfo().Hostname
+		checks = audit.LocalChecks(audit.LocalOptions{GitRemotes: req.Options.GitRemotes, SelfPort: s.port})
+		target = audit.LocalHostInfo().Hostname
 	case "ssh":
 		checks, target, err = audit.SSHChecks(req.Target)
 	case "tls":

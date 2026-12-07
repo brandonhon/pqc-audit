@@ -5,6 +5,7 @@ import (
 	"crypto/ecdsa"
 	"crypto/ed25519"
 	"crypto/rsa"
+	"crypto/sha256"
 	"crypto/x509"
 	"encoding/base64"
 	"encoding/binary"
@@ -22,6 +23,7 @@ type KeyInfo struct {
 	Bits   int    // RSA and DSA
 	Curve  string // P-256, P-384, P-521 for ECDSA
 	Name   string // the original algorithm name, for MLDSA and UNKNOWN
+	FP     string // SHA-256 of the SSH wire blob, when known; spots the same key twice
 }
 
 func (k KeyInfo) String() string {
@@ -145,7 +147,10 @@ func parseSSHBlob(blob []byte) (KeyInfo, error) {
 	if !ok || len(alg) == 0 {
 		return KeyInfo{}, errors.New("not an SSH key")
 	}
-	return sshKeyInfo(string(alg), blob), nil
+	k := sshKeyInfo(string(alg), blob)
+	sum := sha256.Sum256(blob)
+	k.FP = base64.RawStdEncoding.EncodeToString(sum[:])
+	return k, nil
 }
 
 // splitFields splits on whitespace, keeping double-quoted parts together

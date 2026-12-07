@@ -185,7 +185,7 @@ func TestOpenSSHVersion(t *testing.T) {
 
 func TestApacheProtocols(t *testing.T) {
 	got := apacheProtocols("all -SSLv3 -TLSv1 -TLSv1.1")
-	if got["TLSv1"] || got["TLSv1.1"] || !got["TLSv1.2"] || !got["TLSv1.3"] {
+	if got["1.0"] || got["1.1"] || !got["1.2"] || !got["1.3"] {
 		t.Errorf("got %v", got)
 	}
 }

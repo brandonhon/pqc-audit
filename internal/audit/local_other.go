@@ -2,9 +2,7 @@ package audit
 
 import (
 	"context"
-	"crypto/x509"
-	"encoding/pem"
-	"io/fs"
+	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -12,98 +10,6 @@ import (
 	"strconv"
 	"strings"
 )
-
-// ---------------------------------------------------------------------------
-// Git
-// ---------------------------------------------------------------------------
-
-var kexOpt = regexp.MustCompile(`(?i)KexAlgorithms[= ]+([^ "']+)`)
-var identOpt = regexp.MustCompile(`-i\s+([^ "']+)`)
-
-func (e *sysEnv) checkGit(ctx context.Context, r *Reporter) {
-	if e.git == "" {
-		r.Note("Git is not installed.")
-		return
-	}
-	files := []string{
-		filepath.Join(e.home, ".gitconfig"),
-		filepath.Join(e.home, ".config", "git", "config"),
-	}
-	if runtime.GOOS != "windows" {
-		files = append(files, "/etc/gitconfig")
-	}
-	sshDir := filepath.Join(e.home, ".ssh") + string(filepath.Separator)
-	expand := func(p string) string {
-		if strings.HasPrefix(p, "~/") {
-			return filepath.Join(e.home, p[2:])
-		}
-		return p
-	}
-	checked := 0
-	for _, gc := range files {
-		if _, err := os.Stat(gc); err != nil {
-			continue
-		}
-		checked++
-		get := func(key string) string {
-			v, _ := run(ctx, e.git, "config", "--file", gc, "--get", key)
-			return v
-		}
-		if sc := get("core.sshCommand"); sc != "" {
-			if m := kexOpt.FindStringSubmatch(sc); m != nil {
-				checkKex(r, algScope{who: "git", where: gc + " (core.sshCommand)", ordered: true, recKex: e.recKex,
-					howTo: "Remove the -o KexAlgorithms=... option from core.sshCommand so git uses the ssh client defaults, or set:"}, m[1])
-			}
-			if m := identOpt.FindStringSubmatch(sc); m != nil {
-				idf := expand(m[1])
-				if !strings.HasPrefix(idf, sshDir) { // keys in ~/.ssh are covered by the SSH keys check
-					if _, err := os.Stat(idf + ".pub"); err == nil {
-						e.checkKeyFile(r, "user", idf+".pub")
-					}
-				}
-			}
-		}
-		if get("gpg.format") == "ssh" {
-			sk := get("user.signingkey")
-			switch {
-			case sk == "":
-			case strings.HasPrefix(sk, "key::"):
-				if k, _, err := ParseKeyLine(strings.TrimPrefix(sk, "key::")); err == nil {
-					e.reportKey(r, "signing", gc+" (user.signingkey, inline "+k.String()+" key)", k)
-				}
-			default:
-				p := expand(sk)
-				if _, err := os.Stat(p + ".pub"); err == nil {
-					p += ".pub"
-				}
-				b, err := os.ReadFile(p)
-				if err != nil {
-					r.Review("Git signing key file is missing", gc+" (user.signingkey = "+sk+")",
-						"Point user.signingkey at an existing key, or remove the setting.")
-					break
-				}
-				if k, _, err := ParseKeyLine(string(b)); err == nil {
-					if strings.HasPrefix(p, sshDir) && k.Rate() != Fix {
-						r.Note("Git signing key " + p + " (" + k.String() + ") is rated under SSH keys.")
-					} else {
-						e.reportKey(r, "signing", keyWhere(p, k, "")+", git signing key", k)
-					}
-				}
-			}
-		}
-	}
-	if v := os.Getenv("GIT_SSH_COMMAND"); v != "" {
-		if m := kexOpt.FindStringSubmatch(v); m != nil {
-			checkKex(r, algScope{who: "git", where: "GIT_SSH_COMMAND environment variable", ordered: true, recKex: e.recKex,
-				howTo: "Remove the KexAlgorithms option from GIT_SSH_COMMAND, or set:"}, m[1])
-		}
-	}
-	if checked == 0 {
-		r.Note("No git config files found.")
-	} else {
-		r.Note("Git commit signing over OpenPGP is covered by the GPG check.")
-	}
-}
 
 // ---------------------------------------------------------------------------
 // GPG
@@ -219,31 +125,70 @@ func gpgKeyInfo(algo string, bits int, curve string) KeyInfo {
 // TLS libraries and system policy
 // ---------------------------------------------------------------------------
 
-var opensslVer = regexp.MustCompile(`^OpenSSL (\d+)\.(\d+)\.(\d+)`)
+var (
+	opensslVer = regexp.MustCompile(`OpenSSL[ /](\d+)\.(\d+)\.(\d+)`)
+	curlTLS    = regexp.MustCompile(`(OpenSSL|LibreSSL|BoringSSL|GnuTLS|wolfSSL|mbedTLS|Schannel|SecureTransport|rustls|AWS-LC)[/ ]?(\S*)`)
+	javaProp   = regexp.MustCompile(`(?m)^\s*(java\.home|java\.version) = (.+)$`)
+)
+
+// rateTLSLib grades a TLS library version string such as "OpenSSL 3.0.13".
+// It returns false when the library isn't one it knows how to grade.
+func rateTLSLib(r *Reporter, where, v string) bool {
+	switch m := opensslVer.FindStringSubmatch(v); {
+	case strings.Contains(v, "LibreSSL"):
+		r.Review("TLS library without ML-KEM support (LibreSSL)", where,
+			"LibreSSL has no NIST post-quantum TLS groups. Programs linked against it can't use post-quantum key exchange; use OpenSSL 3.5+ builds where that matters.")
+	case strings.Contains(v, "BoringSSL"), strings.Contains(v, "AWS-LC"):
+		r.Pass(where + " supports ML-KEM")
+	case m == nil:
+		return false
+	case atoi(m[1]) < 3:
+		r.Fix("OpenSSL is end-of-life and has no post-quantum support", where,
+			"Upgrade to OpenSSL 3.5 or newer (the first release with ML-KEM and the X25519MLKEM768 TLS group).")
+	case atoi(m[1]) == 3 && atoi(m[2]) < 5:
+		r.Review("OpenSSL does not support ML-KEM", where,
+			"Upgrade to OpenSSL 3.5 or newer for ML-KEM and hybrid TLS groups (X25519MLKEM768, SecP384r1MLKEM1024).")
+	default:
+		r.Pass(where + " supports ML-KEM")
+	}
+	return true
+}
 
 func (e *sysEnv) checkTLSLibs(ctx context.Context, r *Reporter) {
 	if e.openssl != "" {
 		v, _ := run(ctx, e.openssl, "version")
-		where := e.openssl + ": " + v
-		switch m := opensslVer.FindStringSubmatch(v); {
-		case strings.HasPrefix(v, "LibreSSL"):
-			r.Review("TLS library without ML-KEM support (LibreSSL)", where,
-				"LibreSSL has no NIST post-quantum TLS groups. Tools linked against it can't use post-quantum key exchange; install OpenSSL 3.5+ where that matters.")
-		case m == nil:
-		case atoi(m[1]) < 3:
-			r.Fix("OpenSSL is end-of-life and has no post-quantum support", where,
-				"Upgrade to OpenSSL 3.5 or newer (the first release with ML-KEM and the X25519MLKEM768 TLS group).")
-		default:
-			if atoi(m[1]) == 3 && atoi(m[2]) < 5 {
-				r.Review("OpenSSL does not support ML-KEM", where,
-					"Upgrade to OpenSSL 3.5 or newer for ML-KEM and hybrid TLS groups (X25519MLKEM768, SecP384r1MLKEM1024).")
-			} else if kems, _ := run(ctx, e.openssl, "list", "-kem-algorithms"); strings.Contains(kems, "MLKEM") || strings.Contains(kems, "ML-KEM") {
-				r.Pass(where + " supports ML-KEM")
-			}
-		}
+		rateTLSLib(r, e.openssl+": "+v, v)
 	} else {
 		r.Note("No openssl command on PATH.")
 	}
+
+	// Programs bundle or link their own TLS library, which may differ from
+	// the openssl command.
+	for _, py := range []string{"python3", "python"} {
+		if p := lookPath(py); p != "" {
+			if v, err := run(ctx, p, "-c", "import ssl; print(ssl.OPENSSL_VERSION)"); err == nil {
+				rateTLSLib(r, p+" uses "+v, v)
+			}
+			break
+		}
+	}
+	if p := lookPath("node"); p != "" {
+		if v, err := run(ctx, p, "-p", "process.versions.openssl"); err == nil && v != "" && v != "undefined" {
+			rateTLSLib(r, p+" uses OpenSSL "+v, "OpenSSL "+v)
+		}
+	}
+	if p := lookPath("curl"); p != "" {
+		if out, err := run(ctx, p, "--version"); err == nil {
+			first, _, _ := strings.Cut(out, "\n")
+			if m := curlTLS.FindStringSubmatch(first); m != nil {
+				lib := strings.TrimSpace(m[1] + " " + m[2])
+				if !rateTLSLib(r, p+" uses "+lib, strings.Replace(lib, "/", " ", 1)) {
+					r.Note(p + " uses " + lib + ", which this audit can't grade for ML-KEM.")
+				}
+			}
+		}
+	}
+	e.checkJava(ctx, r)
 
 	// RHEL, Fedora and friends: system-wide crypto policy.
 	if p := lookPath("update-crypto-policies"); p != "" {
@@ -259,6 +204,119 @@ func (e *sysEnv) checkTLSLibs(ctx context.Context, r *Reporter) {
 
 	if runtime.GOOS == "windows" {
 		e.checkSchannel(ctx, r)
+	}
+}
+
+// checkJava looks at the Java on PATH: whether it has ML-KEM, and whether
+// its security policy still allows TLS 1.0/1.1.
+func (e *sysEnv) checkJava(ctx context.Context, r *Reporter) {
+	java := lookPath("java")
+	if java == "" {
+		return
+	}
+	out, _ := run(ctx, java, "-XshowSettings:properties", "-version")
+	props := map[string]string{}
+	for _, m := range javaProp.FindAllStringSubmatch(out, -1) {
+		props[m[1]] = strings.TrimSpace(m[2])
+	}
+	ver, home := props["java.version"], props["java.home"]
+	if ver == "" {
+		return
+	}
+	major := atoi(strings.Split(strings.TrimPrefix(ver, "1."), ".")[0])
+	where := java + ": Java " + ver
+	if major < 24 {
+		r.Review("Java does not support ML-KEM", where,
+			"JDK 24 added ML-KEM and ML-DSA (JEPs 496 and 497). Upgrade to a current JDK; hybrid post-quantum TLS needs a recent release too.")
+	} else {
+		r.Pass(where + " supports ML-KEM")
+	}
+	for _, f := range []string{filepath.Join(home, "conf", "security", "java.security"), filepath.Join(home, "lib", "security", "java.security")} {
+		b, err := readSmall(f, 1<<20)
+		if err != nil {
+			continue
+		}
+		disabled := javaSecurityProp(string(b), "jdk.tls.disabledAlgorithms")
+		var allowed []string
+		for _, v := range []string{"SSLv3", "TLSv1", "TLSv1.1"} {
+			if !contains(splitVals(strings.ReplaceAll(disabled, ",", " ")), v) {
+				allowed = append(allowed, v)
+			}
+		}
+		if len(allowed) > 0 {
+			r.Fix("Java allows old TLS versions", f+": "+strings.Join(allowed, ", ")+" not in jdk.tls.disabledAlgorithms",
+				"Add them back to jdk.tls.disabledAlgorithms (current JDKs disable them by default):\n    jdk.tls.disabledAlgorithms=SSLv3, TLSv1, TLSv1.1, ...")
+		} else {
+			r.Pass("Java disables TLS 1.0/1.1: " + f)
+		}
+		break
+	}
+}
+
+// javaSecurityProp reads a property from java.security, joining lines
+// continued with a trailing backslash.
+func javaSecurityProp(text, key string) string {
+	text = strings.ReplaceAll(text, "\\\n", " ")
+	for _, l := range strings.Split(text, "\n") {
+		if k, v, ok := strings.Cut(l, "="); ok && strings.TrimSpace(k) == key {
+			return strings.Join(strings.Fields(v), " ")
+		}
+	}
+	return ""
+}
+
+// ---------------------------------------------------------------------------
+// Kerberos
+// ---------------------------------------------------------------------------
+
+var krbEnctypes = regexp.MustCompile(`(?i)^\s*(allow_weak_crypto|permitted_enctypes|default_tkt_enctypes|default_tgs_enctypes|supported_enctypes)\s*=\s*(.+)$`)
+
+func (e *sysEnv) checkKerberos(ctx context.Context, r *Reporter) {
+	files := []string{"/etc/krb5.conf", "/usr/local/etc/krb5.conf", "/opt/homebrew/etc/krb5.conf",
+		`C:\ProgramData\MIT\Kerberos5\krb5.ini`}
+	more, _ := filepath.Glob("/etc/krb5.conf.d/*")
+	files = append(files, more...)
+	n := 0
+	for _, f := range files {
+		b, err := readSmall(f, 1<<20)
+		if err != nil {
+			continue
+		}
+		n++
+		for i, l := range strings.Split(string(b), "\n") {
+			m := krbEnctypes.FindStringSubmatch(l)
+			if m == nil {
+				continue
+			}
+			where := fmt.Sprintf("%s line %d", f, i+1)
+			key, val := strings.ToLower(m[1]), strings.ToLower(m[2])
+			if key == "allow_weak_crypto" {
+				if strings.HasPrefix(strings.TrimSpace(val), "t") || strings.HasPrefix(strings.TrimSpace(val), "y") {
+					r.Fix("Kerberos allows weak encryption (allow_weak_crypto)", where, "Remove the line or set:\n    allow_weak_crypto = false")
+				}
+				continue
+			}
+			var weak, aes128 []string
+			for _, t := range splitVals(val) {
+				switch {
+				case strings.Contains(t, "des") || strings.Contains(t, "rc4") || strings.Contains(t, "arcfour"):
+					weak = append(weak, t)
+				case strings.Contains(t, "aes128"):
+					aes128 = append(aes128, t)
+				}
+			}
+			if len(weak) > 0 {
+				r.Fix("Weak Kerberos encryption types allowed (DES, 3DES, RC4)", where+": "+strings.Join(weak, ", "),
+					"Allow only AES-256 types:\n    "+key+" = aes256-cts-hmac-sha384-192 aes256-cts-hmac-sha1-96")
+			}
+			if len(aes128) > 0 {
+				r.Plan("Kerberos allows AES-128", where+": "+strings.Join(aes128, ", "),
+					"CNSA requires AES-256. Remove the aes128 types once every client and KDC supports AES-256.")
+			}
+		}
+	}
+	if n == 0 {
+		r.Note("No Kerberos configuration found.")
 	}
 }
 
@@ -287,175 +345,4 @@ func (e *sysEnv) checkSchannel(ctx context.Context, r *Reporter) {
 	r.Note("Windows post-quantum TLS (ML-KEM in Schannel) is not checked.")
 }
 
-// ---------------------------------------------------------------------------
-// Web server TLS configs and their certificates
-// ---------------------------------------------------------------------------
-
-var (
-	nginxDirs  = []string{"/etc/nginx", "/usr/local/etc/nginx", "/opt/homebrew/etc/nginx"}
-	apacheDirs = []string{"/etc/apache2", "/etc/httpd", "/usr/local/etc/httpd", "/opt/homebrew/etc/httpd"}
-	directive  = regexp.MustCompile(`(?i)^\s*(ssl_protocols|ssl_ecdh_curve|ssl_certificate|SSLProtocol|SSLCertificateFile|SSLOpenSSLConfCmd)\s+(.+?);?\s*$`)
-)
-
-func (e *sysEnv) checkWebTLS(ctx context.Context, r *Reporter) {
-	found, settings := 0, 0
-	certs := map[string]bool{}
-	for _, set := range []struct {
-		dirs []string
-		kind string
-	}{{nginxDirs, "nginx"}, {apacheDirs, "apache"}} {
-		for _, root := range set.dirs {
-			if _, err := os.Stat(root); err != nil {
-				continue
-			}
-			found++
-			_ = filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
-				if err != nil || ctx.Err() != nil {
-					return nil
-				}
-				if d.IsDir() {
-					if strings.Count(strings.TrimPrefix(p, root), string(filepath.Separator)) > 3 {
-						return filepath.SkipDir
-					}
-					return nil
-				}
-				if fi, err := d.Info(); err != nil || fi.Size() > 1<<20 || strings.HasSuffix(p, ".types") {
-					return nil
-				}
-				settings += e.scanWebConf(r, root, p, certs)
-				return nil
-			})
-		}
-	}
-	live, _ := filepath.Glob("/etc/letsencrypt/live/*/cert.pem")
-	for _, c := range live {
-		certs[c] = true
-	}
-	for c := range certs {
-		checkCertFile(r, c)
-	}
-	switch {
-	case found == 0 && len(live) == 0:
-		r.Note("No nginx or Apache configuration found.")
-	case found > 0 && settings == 0:
-		r.Note("Found nginx or Apache, but no TLS settings in its configuration.")
-	}
-}
-
-// scanWebConf checks one config file and returns how many TLS settings it has.
-func (e *sysEnv) scanWebConf(r *Reporter, root, path string, certs map[string]bool) int {
-	b, err := os.ReadFile(path)
-	if err != nil {
-		return 0
-	}
-	n := 0
-	for i, line := range strings.Split(string(b), "\n") {
-		if c := strings.Index(line, "#"); c >= 0 {
-			line = line[:c]
-		}
-		m := directive.FindStringSubmatch(line)
-		if m == nil {
-			continue
-		}
-		n++
-		where := path + " line " + strconv.Itoa(i+1)
-		key, val := strings.ToLower(m[1]), strings.TrimSpace(m[2])
-		switch key {
-		case "ssl_protocols":
-			reportTLSVersions(r, where, nginxProtocols(val), "ssl_protocols TLSv1.3;")
-		case "sslprotocol":
-			reportTLSVersions(r, where, apacheProtocols(val), "SSLProtocol -all +TLSv1.3")
-		case "ssl_ecdh_curve":
-			reportGroups(r, where, val, "ssl_ecdh_curve X25519MLKEM768:SecP384r1MLKEM1024:X25519:secp384r1;")
-		case "sslopensslconfcmd":
-			if f := strings.Fields(val); len(f) == 2 && (strings.EqualFold(f[0], "Groups") || strings.EqualFold(f[0], "Curves")) {
-				reportGroups(r, where, f[1], "SSLOpenSSLConfCmd Groups X25519MLKEM768:SecP384r1MLKEM1024:X25519:secp384r1")
-			}
-		case "ssl_certificate", "sslcertificatefile":
-			p := strings.Trim(val, `"'`)
-			if strings.Contains(p, "$") || strings.HasPrefix(p, "data:") {
-				continue
-			}
-			if !filepath.IsAbs(p) {
-				p = filepath.Join(root, p)
-			}
-			certs[p] = true
-		}
-	}
-	return n
-}
-
 func atoi(s string) int { n, _ := strconv.Atoi(s); return n }
-
-func nginxProtocols(v string) map[string]bool {
-	set := map[string]bool{}
-	for _, p := range strings.Fields(v) {
-		set[p] = true
-	}
-	return set
-}
-
-// apacheProtocols applies SSLProtocol's all/+/- syntax.
-func apacheProtocols(v string) map[string]bool {
-	set := map[string]bool{}
-	all := []string{"TLSv1", "TLSv1.1", "TLSv1.2", "TLSv1.3"}
-	for _, p := range strings.Fields(v) {
-		op := byte(0)
-		if p[0] == '+' || p[0] == '-' {
-			op, p = p[0], p[1:]
-		}
-		names := []string{p}
-		if strings.EqualFold(p, "all") {
-			names = all
-		}
-		for _, n := range names {
-			if op == '-' {
-				delete(set, n)
-			} else {
-				set[n] = true
-			}
-		}
-	}
-	return set
-}
-
-func reportTLSVersions(r *Reporter, where string, set map[string]bool, rec string) {
-	if set["SSLv3"] || set["TLSv1"] || set["TLSv1.1"] {
-		r.Fix("Old TLS versions enabled (TLS 1.0/1.1 or SSL)", where, "Allow only TLS 1.3 (and 1.2 while clients still need it):\n    "+rec)
-	}
-	switch {
-	case !set["TLSv1.3"]:
-		r.Fix("TLS 1.3 is not enabled", where, "NSA calls for TLS 1.3 with post-quantum key exchange:\n    "+rec)
-	case set["TLSv1.2"]:
-		r.Plan("TLS 1.2 still enabled", where,
-			"TLS 1.2 has no post-quantum key exchange, so clients can fall back to classical crypto. Turn it off once clients allow:\n    "+rec)
-	default:
-		r.Pass("TLS 1.3 only: " + where)
-	}
-}
-
-func reportGroups(r *Reporter, where, val, rec string) {
-	if strings.Contains(strings.ToUpper(val), "MLKEM") {
-		r.Pass("Post-quantum TLS groups listed: " + where)
-		return
-	}
-	r.Fix("Post-quantum TLS key exchange turned off by an explicit group list", where+": "+val,
-		"A fixed group list replaces OpenSSL's defaults, which include ML-KEM. Put the hybrids first (needs OpenSSL 3.5+):\n    "+rec)
-}
-
-func checkCertFile(r *Reporter, path string) {
-	b, err := os.ReadFile(path)
-	if err != nil {
-		r.Note("Could not read certificate " + path + ".")
-		return
-	}
-	block, _ := pem.Decode(b)
-	if block == nil || block.Type != "CERTIFICATE" {
-		return
-	}
-	c, err := x509.ParseCertificate(block.Bytes)
-	if err != nil {
-		return
-	}
-	reportCert(r, c, path)
-}

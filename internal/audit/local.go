@@ -3,25 +3,36 @@ package audit
 import "context"
 
 // LocalChecks audits this machine. The checks share one view of the system,
-// gathered when the first one runs.
-func LocalChecks() []Check {
+// gathered when the first one runs, and run in order: the SSH client check
+// records which keys each Host uses before the SSH keys check reports them.
+func LocalChecks(opts LocalOptions) []Check {
 	var e *sysEnv
 	with := func(f func(*sysEnv, context.Context, *Reporter)) func(context.Context, *Reporter) {
 		return func(ctx context.Context, r *Reporter) {
 			if e == nil {
-				e = newSysEnv(ctx)
+				e = newSysEnv(ctx, opts)
 			}
 			f(e, ctx, r)
 		}
 	}
-	return []Check{
+	checks := []Check{
 		{"ssh-version", "OpenSSH version", with((*sysEnv).checkVersions)},
 		{"ssh-server", "SSH server settings", with((*sysEnv).checkSSHServer)},
 		{"ssh-client", "SSH client settings", with((*sysEnv).checkSSHClient)},
-		{"ssh-keys", "SSH keys", with((*sysEnv).checkSSHKeys)},
-		{"git", "Git signing and SSH", with((*sysEnv).checkGit)},
-		{"tls-libs", "TLS libraries and system policy", with((*sysEnv).checkTLSLibs)},
-		{"web-tls", "Web server TLS and certificates", with((*sysEnv).checkWebTLS)},
-		{"gpg", "GPG keys", with((*sysEnv).checkGPG)},
+		{"ssh-keys", "SSH keys and known hosts", with((*sysEnv).checkSSHKeys)},
+		{"git", "Git repositories and signing", with((*sysEnv).checkGit)},
 	}
+	if opts.GitRemotes {
+		checks = append(checks, Check{"git-remotes", "Git servers", with((*sysEnv).checkGitRemotes)})
+	}
+	return append(checks,
+		Check{"tls-libs", "TLS libraries and runtimes", with((*sysEnv).checkTLSLibs)},
+		Check{"server-tls", "Server TLS settings", with((*sysEnv).checkServerTLS)},
+		Check{"services", "Listening TLS services", with((*sysEnv).checkServices)},
+		Check{"vpn", "VPN and IPsec", with((*sysEnv).checkVPN)},
+		Check{"certs", "Certificates and keys on disk", with((*sysEnv).checkCertsOnDisk)},
+		Check{"signing", "Package and firmware signing", with((*sysEnv).checkSigning)},
+		Check{"gpg", "GPG keys", with((*sysEnv).checkGPG)},
+		Check{"kerberos", "Kerberos", with((*sysEnv).checkKerberos)},
+	)
 }

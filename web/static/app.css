@@ -126,6 +126,11 @@ h1 {
 }
 .run:hover { filter: brightness(1.08); }
 .run.stop { background: var(--ink); color: var(--bg); }
+.option {
+  display: flex; align-items: flex-start; gap: .5rem; margin: .7rem 0 0;
+  font-size: var(--step--1); color: var(--ink); cursor: pointer; max-width: 50ch;
+}
+.option input { margin: .2rem 0 0; accent-color: var(--accent); }
 .hint { margin: .6rem 0 0; font-size: var(--step--1); color: var(--muted); max-width: 50ch; }
 .error { margin: .6rem 0 0; font-size: var(--step--1); color: var(--fix); font-weight: 560; }
 

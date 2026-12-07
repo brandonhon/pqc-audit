@@ -46,6 +46,10 @@
           <datalist id="recent"></datalist>
           <button type="submit" class="run" id="run">Run audit</button>
         </div>
+        <label class="option" id="git-remotes-option">
+          <input type="checkbox" id="git-remotes">
+          Also check git servers (connects to the SSH servers your repositories push to)
+        </label>
         <p class="hint" id="hint"></p>
         <p class="error" id="form-error" role="alert" hidden></p>
       </form>
