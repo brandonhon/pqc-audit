@@ -97,6 +97,8 @@ stopped with Ctrl+C (the report is partial).
 
 Icons for the app and a website (app icon, favicon, logos, severity icons)
 are in `assets/icons/`; see its README.
+The website is in `site/`: `make site-serve` previews it, and pushes to
+`main` publish it to GitHub Pages.
 
 `make help` lists the build, test and cross-compile targets. CI
 (`.github/workflows/ci.yml`) runs the tests on Linux, macOS and Windows,

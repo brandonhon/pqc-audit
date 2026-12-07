@@ -1,0 +1,16 @@
+# PQC Audit
+
+> A free, open-source (Apache-2.0) tool that finds quantum-vulnerable cryptography on a computer, SSH servers and websites, following NSA's December 2026 advisory to move to post-quantum cryptography (CNSA 2.0) with CNSA 1.0 as the interim floor. One binary for Linux, macOS and Windows that opens in the browser, plus a `pqc-audit scan` command for terminals, cron and CI.
+
+- Severity levels: must fix (below CNSA 1.0, old TLS, or no post-quantum key exchange), should review, plan for later (fine today but quantum-vulnerable), passed.
+- Local checks: OpenSSH, sshd and ssh client settings, SSH keys, known_hosts, ssh-agent, git signing and remotes, TLS libraries (OpenSSL, Python, Node, curl, Java), server TLS configs (nginx, Apache, HAProxy, Caddy, Traefik, Postfix, Dovecot, PostgreSQL, MySQL), listening TLS ports, WireGuard/IPsec/OpenVPN, certificates and keys on disk, APT/RPM and UEFI signing keys, GPG, age/SOPS, Kerberos.
+- Remote checks: SSH key exchange and host keys (never logs in); TLS 1.0-1.3, hybrid ML-KEM groups (X25519MLKEM768, SecP256r1MLKEM768, SecP384r1MLKEM1024), weak cipher suites, certificate key and chain. STARTTLS for smtp, imap, pop3, ftp, postgres and ldap.
+- Reports: PDF, CSV, JSON, Markdown, text, CycloneDX 1.6 CBOM. Exit status 1 when something must be fixed.
+- Privacy: listens on loopback only, token-protected API, no telemetry; only connects to servers the user chooses to scan.
+
+## Links
+
+- [Website](https://brandonhon.github.io/pqc-audit/)
+- [Source and README](https://github.com/brandonhon/pqc-audit)
+- [Latest release](https://github.com/brandonhon/pqc-audit/releases/latest)
+- [Security policy](https://github.com/brandonhon/pqc-audit/blob/main/SECURITY.md)

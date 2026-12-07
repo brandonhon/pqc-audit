@@ -1,0 +1,306 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PQC Audit: find the cryptography a quantum computer will break</title>
+<meta name="description" content="A free, open-source post-quantum cryptography audit for your computer, SSH servers and websites. It follows NSA's CNSA 2.0 guidance and says exactly what to change. One binary for Linux, macOS and Windows.">
+<link rel="canonical" href="https://brandonhon.github.io/pqc-audit/">
+<meta name="color-scheme" content="dark light">
+<meta name="theme-color" content="#151B26" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" content="#EEF1F4" media="(prefers-color-scheme: light)">
+<link rel="icon" href="icons/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="style.css">
+
+<meta property="og:type" content="website">
+<meta property="og:title" content="PQC Audit: find the cryptography a quantum computer will break">
+<meta property="og:description" content="Audit your computer, SSH servers and websites for quantum-vulnerable cryptography, following NSA's CNSA 2.0 guidance. Free and open source.">
+<meta property="og:url" content="https://brandonhon.github.io/pqc-audit/">
+<meta property="og:image" content="https://brandonhon.github.io/pqc-audit/img/social.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="PQC Audit showing 6 things to fix across 4 sites, with a grid of colored dots by severity">
+<meta name="twitter:card" content="summary_large_image">
+
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@graph": [
+    {
+      "@type": "SoftwareApplication",
+      "name": "PQC Audit",
+      "url": "https://brandonhon.github.io/pqc-audit/",
+      "downloadUrl": "https://github.com/brandonhon/pqc-audit/releases/latest",
+      "codeRepository": "https://github.com/brandonhon/pqc-audit",
+      "softwareVersion": "0.1.0",
+      "license": "https://www.apache.org/licenses/LICENSE-2.0",
+      "applicationCategory": "SecurityApplication",
+      "operatingSystem": "Linux, macOS, Windows",
+      "description": "Finds quantum-vulnerable cryptography on a computer, SSH servers and websites, following NSA's CNSA 2.0 guidance, and says exactly what to change.",
+      "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" },
+      "screenshot": "https://brandonhon.github.io/pqc-audit/img/summary-dark.webp"
+    },
+    {
+      "@type": "FAQPage",
+      "mainEntity": [
+        {
+          "@type": "Question",
+          "name": "What does PQC Audit check?",
+          "acceptedAnswer": { "@type": "Answer", "text": "On your computer: OpenSSH, the SSH server and client, SSH keys and known hosts, git signing and remotes, TLS libraries and runtimes, server TLS settings for nginx, Apache, HAProxy, Caddy, Traefik, Postfix, Dovecot, PostgreSQL and MySQL, listening TLS services, VPN and IPsec, certificates and keys on disk, package and firmware signing keys, GPG, age and SOPS, and Kerberos. Remotely: an SSH server's key exchange and host keys, and a website's TLS versions, post-quantum groups, cipher suites and certificate." }
+        },
+        {
+          "@type": "Question",
+          "name": "What is \"harvest now, decrypt later\"?",
+          "acceptedAnswer": { "@type": "Answer", "text": "An attacker can record encrypted traffic today and decrypt it once a large quantum computer exists. Key exchange is the part at risk, so PQC Audit rates a connection without post-quantum key exchange (such as ML-KEM) as must fix." }
+        },
+        {
+          "@type": "Question",
+          "name": "Does PQC Audit log in to servers or send data anywhere?",
+          "acceptedAnswer": { "@type": "Answer", "text": "No. It reads an SSH server's key exchange offer and host keys without logging in, and it only connects to the servers you choose to scan. It listens on loopback only and sends no telemetry." }
+        },
+        {
+          "@type": "Question",
+          "name": "Can I run PQC Audit in CI or from cron?",
+          "acceptedAnswer": { "@type": "Answer", "text": "Yes. pqc-audit scan runs without a browser and exits 1 when something must be fixed. It writes text, PDF, CSV, JSON, Markdown or a CycloneDX 1.6 cryptography bill of materials." }
+        },
+        {
+          "@type": "Question",
+          "name": "Is PQC Audit free?",
+          "acceptedAnswer": { "@type": "Answer", "text": "Yes. It is open source under the Apache License 2.0." }
+        }
+      ]
+    }
+  ]
+}
+</script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+
+<header class="bar">
+  <a class="brand" href="./" aria-label="PQC Audit home">
+    <svg class="mark" viewBox="0 0 24 24" aria-hidden="true"><g fill="currentColor"><circle cx="4" cy="4" r="2.6"/><circle cx="12" cy="4" r="2.6"/><circle cx="20" cy="4" r="2.6"/><circle cx="4" cy="12" r="2.6"/><circle cx="20" cy="12" r="2.6"/><circle cx="4" cy="20" r="2.6"/><circle cx="12" cy="20" r="2.6"/><circle cx="20" cy="20" r="2.6"/></g><circle cx="12" cy="12" r="3.1" class="hot"/></svg>
+    PQC Audit
+  </a>
+  <nav aria-label="Sections">
+    <a href="#checks">Checks</a>
+    <a href="#cli">Command line</a>
+    <a href="#install">Install</a>
+    <a href="https://github.com/brandonhon/pqc-audit">GitHub</a>
+  </nav>
+</header>
+
+<main id="main">
+
+<section class="hero">
+  <div class="hero-text">
+    <p class="eyebrow">Free and open source · Linux, macOS, Windows</p>
+    <h1>Find the cryptography <br class="wide">a quantum computer will break.</h1>
+    <p class="lede">PQC Audit checks this computer, your SSH servers and your websites against NSA's guidance to move to post-quantum cryptography now (CNSA&nbsp;2.0). Every finding says where it is, who can fix it, and exactly what to change.</p>
+    <div class="cta">
+      <a class="button primary" href="#install">Download v0.1.0</a>
+      <a class="button" href="https://github.com/brandonhon/pqc-audit">View on GitHub</a>
+    </div>
+    <p class="fine">One binary that opens in your browser. Nothing leaves your machine except the scans you ask for.</p>
+  </div>
+  <figure class="shot hero-shot">
+    <picture>
+      <source srcset="img/summary-light.webp" media="(prefers-color-scheme: light)">
+      <img src="img/summary-dark.webp" width="1600" height="870" alt="PQC Audit after scanning four test sites: 6 things to fix, 2 to review, 2 to plan for and 9 passed, shown as a grid of colored dots.">
+    </picture>
+  </figure>
+</section>
+
+<section class="why" aria-labelledby="why-title">
+  <h2 id="why-title">Why now</h2>
+  <div class="why-grid">
+    <div>
+      <h3>Harvest now, decrypt later</h3>
+      <p>Traffic recorded today can be decrypted once a large quantum computer exists. Key exchange is the part at risk, so a connection without post-quantum key exchange is rated <strong>must fix</strong>.</p>
+    </div>
+    <div>
+      <h3>NSA says start now</h3>
+      <p>NSA's December 2026 advisory tells owners of national security systems to move to CNSA&nbsp;2.0 now. PQC Audit uses it as the target and CNSA&nbsp;1.0 as the floor in the meantime.</p>
+    </div>
+    <div>
+      <h3>It hides in many places</h3>
+      <p>SSH configs, keys in odd folders, VPN peers, database TLS, package signing keys, Secure Boot. PQC Audit looks in all of them so you don't have to know where to start.</p>
+    </div>
+  </div>
+</section>
+
+<section class="feature" aria-labelledby="f1">
+  <div class="feature-text">
+    <h2 id="f1">Clear findings, worst first</h2>
+    <p>Findings are grouped by severity and merged across places, so one fix shows up once. Each says why it matters, whether you can fix it or someone else must (a certificate authority, a package publisher, a vendor), and the exact change to make.</p>
+    <ul class="ticks">
+      <li>Results stream in as each check finishes</li>
+      <li>Filter by path, host or issue</li>
+      <li>Compare with the last audit: new problems are marked, fixed ones listed</li>
+      <li>Download a PDF to share, a CSV for a spreadsheet, or JSON for other tools</li>
+    </ul>
+  </div>
+  <figure class="shot">
+    <picture>
+      <source srcset="img/findings-light.webp" media="(prefers-color-scheme: light)">
+      <img src="img/findings-dark.webp" width="1600" height="1025" loading="lazy" alt="The findings list. The open item, Old TLS versions accepted, lists four places, says You can fix, and gives the fix: turn off TLS 1.0 and 1.1.">
+    </picture>
+  </figure>
+</section>
+
+<section class="feature flip" aria-labelledby="f2">
+  <div class="feature-text">
+    <h2 id="f2">Many servers at once</h2>
+    <p>Paste a list of SSH servers or sites, or load one from a file. <em>By site</em> lines every target up against the key requirements, worst first, and lists what to change first on each.</p>
+    <p>For mail and databases it uses STARTTLS: give <code>smtp://</code>, <code>imap://</code>, <code>postgres://</code>, <code>ldap://</code> and friends, or just the standard port.</p>
+  </div>
+  <figure class="shot">
+    <picture>
+      <source srcset="img/by-site-light.webp" media="(prefers-color-scheme: light)">
+      <img src="img/by-site-dark.webp" width="1600" height="800" loading="lazy" alt="The By site grid: four test sites against post-quantum key exchange, ML-KEM-1024, TLS 1.3, old TLS, forward secrecy and certificate key, with a must-fix count per site.">
+    </picture>
+  </figure>
+</section>
+
+<section class="severity" aria-labelledby="sev-title">
+  <h2 id="sev-title">Four levels, each with its own shape</h2>
+  <p class="section-lede">Colors pass color-blindness checks, and every level has a distinct icon, so the results read without color too.</p>
+  <ul class="sev-list">
+    <li>
+      <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1.2 15.2 14.2H.8z" class="s-fix" stroke-width="1" stroke-linejoin="round"/><path d="M8 5.6v4M8 12v.1" fill="none" stroke="#fff" stroke-width="1.7" stroke-linecap="round"/></svg>
+      <div><h3>Must fix</h3><p>Below CNSA&nbsp;1.0 (DSA, RSA under 3072, ECDSA P-256, SHA-1), old TLS, or no post-quantum key exchange.</p></div>
+    </li>
+    <li>
+      <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 .8 15.2 8 8 15.2.8 8z" class="s-review" stroke-width="1" stroke-linejoin="round"/><circle cx="8" cy="8" r="1.6" fill="#fff"/></svg>
+      <div><h3>Should review</h3><p>Post-quantum is on but not preferred, isn't ML-KEM, or something couldn't be read.</p></div>
+    </li>
+    <li>
+      <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="7.2" class="s-plan"/><path d="M8 4.3V8l2.6 1.6" fill="none" stroke="#fff" stroke-width="1.6" stroke-linecap="round"/></svg>
+      <div><h3>Plan for later</h3><p>Fine today but quantum-vulnerable: RSA 3072+, P-384, Ed25519, a TLS 1.2 fallback.</p></div>
+    </li>
+    <li>
+      <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="7.2" class="s-pass"/><path d="m4.9 8.2 2.1 2.1 4.1-4.4" fill="none" stroke="#fff" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      <div><h3>Passed</h3><p>Meets the guidance. Post-quantum keys such as OpenSSH's <code>mldsa44-ed25519</code> pass.</p></div>
+    </li>
+  </ul>
+</section>
+
+<section id="checks" class="checks" aria-labelledby="checks-title">
+  <h2 id="checks-title">What it checks</h2>
+  <div class="checks-grid">
+    <div class="check-col">
+      <h3>This computer</h3>
+      <dl>
+        <dt>SSH</dt><dd>OpenSSH version, server and client settings (including <code>Match</code> and every <code>Host</code>), keys, <code>authorized_keys</code>, <code>ssh-agent</code> and <code>known_hosts</code>. Every user when run as root.</dd>
+        <dt>Git</dt><dd><code>core.sshCommand</code>, SSH commit signing and remotes in every repository under your home folder. Optionally, the SSH servers those remotes point at.</dd>
+        <dt>TLS</dt><dd>OpenSSL and the TLS library Python, Node and curl actually use; Java; the RHEL crypto policy and Windows Schannel. Settings for nginx, Apache, HAProxy, Caddy, Traefik, Postfix, Dovecot, PostgreSQL and MySQL. Every listening port that answers TLS.</dd>
+        <dt>VPN</dt><dd>WireGuard peers without a preshared key, strongSwan and Libreswan proposals, OpenVPN settings.</dd>
+        <dt>Keys on disk</dt><dd>Certificates and keys in the usual places (Let's Encrypt, Kubernetes, Docker, IPsec, libvirt, kubeconfig), the Windows certificate store and macOS keychains.</dd>
+        <dt>Signing</dt><dd>APT and RPM repository keys, UEFI Secure Boot <code>db</code> and Machine Owner Keys, GPG keys.</dd>
+        <dt>Secrets tools</dt><dd>age identities and SOPS recipients, Kerberos encryption types.</dd>
+      </dl>
+    </div>
+    <div class="check-col">
+      <h3>SSH servers</h3>
+      <p>Reads the server's key exchange offer and host keys. It never logs in.</p>
+      <h3>Websites</h3>
+      <p>Accepts a host, <code>host:port</code> or URL, and checks:</p>
+      <ul>
+        <li>TLS 1.0 through 1.3</li>
+        <li>Hybrid groups X25519MLKEM768, SecP256r1MLKEM768 and SecP384r1MLKEM1024</li>
+        <li>RC4, 3DES, non-forward-secret and CBC suites</li>
+        <li>The certificate's key, signature, expiry and chain</li>
+      </ul>
+    </div>
+  </div>
+</section>
+
+<section id="cli" class="cli" aria-labelledby="cli-title">
+  <div class="cli-text">
+    <h2 id="cli-title">In the terminal, cron or CI</h2>
+    <p><code>pqc-audit scan</code> runs the same audit without a browser. It exits <code>1</code> when something must be fixed, so a pipeline can fail on it.</p>
+    <p>Reports come as text, PDF, CSV, JSON, Markdown, or a CycloneDX&nbsp;1.6 cryptography bill of materials (CBOM) for your inventory.</p>
+  </div>
+<pre class="term" aria-label="Command line examples"><code><span class="c"># this computer, as root, saved as JSON</span>
+sudo pqc-audit scan -format json -o audit.json local
+
+<span class="c"># SSH servers</span>
+pqc-audit scan ssh git.example.com user@host:2222
+
+<span class="c"># websites, mail and databases</span>
+pqc-audit scan tls example.com smtp://mail.example.com postgres://db:5432
+
+<span class="c"># a list of hosts, as a CBOM</span>
+pqc-audit scan -f hosts.txt -format cbom -o inventory.cdx.json tls</code></pre>
+</section>
+
+<section class="private" aria-labelledby="priv-title">
+  <h2 id="priv-title">Private by design</h2>
+  <ul class="priv-grid">
+    <li><strong>Local only.</strong> It listens on loopback and opens a private link. A random token guards the API, and requests for any other host name are refused.</li>
+    <li><strong>No telemetry.</strong> The page loads nothing from outside. The only connections out are to the servers you choose to scan.</li>
+    <li><strong>Read-only.</strong> It reads settings and keys and changes nothing. Remote checks never log in.</li>
+  </ul>
+</section>
+
+<section id="install" class="install" aria-labelledby="install-title">
+  <h2 id="install-title">Install</h2>
+  <p class="section-lede">Download the binary for your system, or build it with Go 1.26 or newer. Check downloads against <a href="https://github.com/brandonhon/pqc-audit/releases/latest/download/SHA256SUMS"><code>SHA256SUMS</code></a>.</p>
+  <div class="dl-grid">
+    <div class="dl">
+      <h3>Linux</h3>
+      <a href="https://github.com/brandonhon/pqc-audit/releases/latest/download/pqc-audit-linux-amd64">x86-64</a>
+      <a href="https://github.com/brandonhon/pqc-audit/releases/latest/download/pqc-audit-linux-arm64">ARM64</a>
+    </div>
+    <div class="dl">
+      <h3>macOS</h3>
+      <a href="https://github.com/brandonhon/pqc-audit/releases/latest/download/pqc-audit-darwin-arm64">Apple silicon</a>
+      <a href="https://github.com/brandonhon/pqc-audit/releases/latest/download/pqc-audit-darwin-amd64">Intel</a>
+    </div>
+    <div class="dl">
+      <h3>Windows</h3>
+      <a href="https://github.com/brandonhon/pqc-audit/releases/latest/download/pqc-audit-windows-amd64.exe">x86-64</a>
+      <a href="https://github.com/brandonhon/pqc-audit/releases/latest/download/pqc-audit-windows-arm64.exe">ARM64</a>
+    </div>
+  </div>
+<pre class="term"><code><span class="c"># or with Go</span>
+go install github.com/brandonhon/pqc-audit@latest
+
+<span class="c"># on Linux and macOS, make the download runnable and start it</span>
+chmod +x pqc-audit-*
+./pqc-audit-linux-amd64</code></pre>
+  <p class="fine">The macOS and Windows binaries aren't signed yet. On macOS, if it's blocked, run <code>xattr -d com.apple.quarantine pqc-audit-darwin-*</code>. On a headless server, start it with <code>-no-browser</code> and forward the port: <code>ssh -L 7720:127.0.0.1:7720 server</code>.</p>
+</section>
+
+<section class="faq" aria-labelledby="faq-title">
+  <h2 id="faq-title">Questions</h2>
+  <details>
+    <summary>What is post-quantum cryptography?</summary>
+    <p>Algorithms built to resist a large quantum computer, which would break RSA, elliptic-curve keys and Diffie-Hellman. NIST has standardized ML-KEM for key exchange and ML-DSA for signatures, and NSA's CNSA&nbsp;2.0 names them for national security systems.</p>
+  </details>
+  <details>
+    <summary>Why is ML-KEM-768 "plan for later" on a website?</summary>
+    <p>CNSA&nbsp;2.0 calls for ML-KEM-1024. A site that offers X25519MLKEM768 is already protected against harvest-now attacks, so it passes the post-quantum check, and the 1024 requirement is noted for later.</p>
+  </details>
+  <details>
+    <summary>Do I need to run it as root?</summary>
+    <p>No, but as root (or administrator) it also reads <code>sshd -T</code> and every user's keys. Without it, it checks what your account can read and says what it skipped.</p>
+  </details>
+  <details>
+    <summary>Does it log in to servers or send data anywhere?</summary>
+    <p>No. It reads an SSH server's key exchange offer and host keys without logging in, and connects only to the servers you choose. It sends no telemetry.</p>
+  </details>
+  <details>
+    <summary>Is it free?</summary>
+    <p>Yes, under the Apache License 2.0. Bug reports and contributions are welcome on <a href="https://github.com/brandonhon/pqc-audit">GitHub</a>.</p>
+  </details>
+</section>
+
+</main>
+
+<footer class="foot">
+  <p>PQC Audit is open source under the <a href="https://github.com/brandonhon/pqc-audit/blob/main/LICENSE">Apache License 2.0</a>. · <a href="https://github.com/brandonhon/pqc-audit/releases">Releases</a> · <a href="https://github.com/brandonhon/pqc-audit/blob/main/SECURITY.md">Report a security issue</a></p>
+  <p class="fine">Screenshots show scans of public test hosts (badssl.com and Cloudflare's post-quantum research server).</p>
+</footer>
+</body>
+</html>

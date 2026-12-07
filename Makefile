@@ -5,7 +5,7 @@ DIST    := dist
 PLATFORMS := linux/amd64 linux/arm64 darwin/amd64 darwin/arm64 windows/amd64 windows/arm64
 
 .DEFAULT_GOAL := help
-.PHONY: help build run run-headless test smoke cover lint fmt cross icons clean
+.PHONY: help build run run-headless test smoke cover lint fmt cross icons site site-serve clean
 
 help: ## Show this help
 	@awk 'BEGIN {FS = ":.*## "; printf "Usage: make <target>\n\nTargets:\n"} /^[a-zA-Z_-]+:.*## / {printf "  \033[36m%-14s\033[0m %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -47,6 +47,15 @@ cross: ## Build for Linux, macOS and Windows (amd64 + arm64) into dist/
 icons: ## Regenerate the SVG icons in assets/icons (needs python3 and fontTools)
 	python3 tools/make_icons.py
 	cp -f assets/icons/favicon.svg web/static/favicon.svg
+
+site: ## Assemble the website (site/ plus the icons) into dist/site
+	rm -rf $(DIST)/site
+	mkdir -p $(DIST)/site/icons
+	cp -R site/. $(DIST)/site/
+	cp assets/icons/*.svg $(DIST)/site/icons/
+
+site-serve: site ## Preview the website at http://localhost:8000
+	python3 -m http.server 8000 --bind 127.0.0.1 -d $(DIST)/site
 
 clean: ## Remove build output
 	rm -rf $(DIST)
