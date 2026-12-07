@@ -2,6 +2,7 @@
 
 const SEVS = ["fix", "review", "plan", "pass"];
 const LABEL = { fix: "Must fix", review: "Should review", plan: "Plan for later", pass: "Passed" };
+const WHO = { you: "You can fix", ca: "Certificate authority", publisher: "Publisher", vendor: "Vendor", others: "Their admins" };
 const MODES = {
   local: {
     button: "Run audit",
@@ -10,19 +11,22 @@ const MODES = {
   ssh: {
     button: "Scan servers",
     one: "Scan server",
+    noun: "servers",
     placeholder: "git.example.com, user@host:2222",
-    label: "SSH server addresses",
+    label: "SSH servers",
     hint: "Reads each server's offered algorithms and host keys. No login is attempted. Separate several servers with spaces, commas or new lines.",
   },
   tls: {
     button: "Scan sites",
     one: "Scan website",
+    noun: "sites",
     placeholder: "example.com, smtp://mail.example.com",
-    label: "Website or service addresses",
+    label: "Sites",
     hint: "Checks TLS versions, post-quantum key exchange, cipher suites and the certificate. For mail and databases use smtp://, imap://, pop3://, ftp://, postgres:// or ldap://. Separate several with spaces, commas or new lines.",
   },
 };
 const PARALLEL = 4; // remote targets scanned at once
+const WHERE_SHOWN = 5; // places listed before "Show N more"
 const COLS = 14, ROWS = 8, GAP = 22, R = 5.5;
 
 const $ = (sel, el = document) => el.querySelector(sel);
@@ -47,11 +51,12 @@ function svgEl(tag, attrs = {}) {
   return el;
 }
 
-const chevron = () => {
-  const s = svgEl("svg", { viewBox: "0 0 16 16", class: "chev", "aria-hidden": "true" });
-  s.append(svgEl("path", { d: "M6 3l5 5-5 5" }));
+// icon returns a sprite icon; a severity name also colors it.
+function icon(name) {
+  const s = svgEl("svg", { class: `ico${SEVS.includes(name) ? " sev-" + name : ""}`, "aria-hidden": "true" });
+  s.append(svgEl("use", { href: "icons.svg#" + name }));
   return s;
-};
+}
 
 // splitTargets reads addresses separated by spaces, commas or new lines.
 // "#" starts a comment, so a hosts list can be pasted or loaded as is.
@@ -62,6 +67,48 @@ function splitTargets(text) {
     for (const t of line.split(/[\s,]+/)) if (t && !out.includes(t)) out.push(t);
   }
   return out;
+}
+
+// ---------------------------------------------------------------------------
+// Browser storage can be blocked (private mode), full, or hold bad data;
+// none of that may break an audit, so every use goes through these.
+// ---------------------------------------------------------------------------
+const store = {
+  get(key, fallback) {
+    try {
+      const v = JSON.parse(localStorage.getItem(key));
+      return v ?? fallback;
+    } catch {
+      return fallback;
+    }
+  },
+  set(key, value) {
+    try {
+      localStorage.setItem(key, JSON.stringify(value));
+    } catch { /* blocked or full: the feature just doesn't persist */ }
+  },
+  // prune keeps the newest `keep` comparison snapshots.
+  prune(prefix, keep) {
+    try {
+      const keys = Object.keys(localStorage).filter((k) => k.startsWith(prefix));
+      keys.sort((a, b) => (store.get(b, {}).at || 0) - (store.get(a, {}).at || 0));
+      for (const k of keys.slice(keep)) localStorage.removeItem(k);
+    } catch { /* ignore */ }
+  },
+};
+
+// ---------------------------------------------------------------------------
+// Theme: dark by default, saved when switched (theme.js applies it early).
+// ---------------------------------------------------------------------------
+function setTheme(t) {
+  document.documentElement.dataset.theme = t;
+  try { localStorage.setItem("pqc-theme", t); } catch { /* private mode */ }
+  syncThemeButtons();
+}
+
+function syncThemeButtons() {
+  const t = document.documentElement.dataset.theme;
+  for (const b of document.querySelectorAll("[data-set-theme]")) b.setAttribute("aria-pressed", String(b.dataset.setTheme === t));
 }
 
 // ---------------------------------------------------------------------------
@@ -137,6 +184,7 @@ function setMode(k) {
   for (const b of document.querySelectorAll(".modes button")) b.setAttribute("aria-checked", String(b.dataset.kind === k));
   const input = $("#target");
   input.hidden = k === "local";
+  $("#target-label").hidden = k === "local";
   $("#target-tools").hidden = k === "local";
   $("#git-remotes-option").hidden = k !== "local";
   input.placeholder = m.placeholder || "";
@@ -162,7 +210,7 @@ function autosize() {
 }
 
 function renderRecent() {
-  const recent = JSON.parse(localStorage.getItem("pqc-recent-" + kind) || "[]");
+  const recent = store.get("pqc-recent-" + kind, []);
   const box = $("#recent");
   box.replaceChildren();
   if (!recent.length) return;
@@ -180,8 +228,8 @@ function renderRecent() {
 
 function remember(k, targets) {
   const key = "pqc-recent-" + k;
-  const list = JSON.parse(localStorage.getItem(key) || "[]").filter((t) => !targets.includes(t));
-  localStorage.setItem(key, JSON.stringify([...targets, ...list].slice(0, 6)));
+  const list = store.get(key, []).filter((t) => !targets.includes(t));
+  store.set(key, [...targets, ...list].slice(0, 6));
 }
 
 // ---------------------------------------------------------------------------
@@ -239,32 +287,81 @@ const lattice = {
       if (order[i]) d.setAttribute("class", order[i]);
       else d.removeAttribute("class");
     });
+    $("#lattice-desc").textContent = `${total} results: ` + SEVS.map((s) => `${counts[s]} ${LABEL[s].toLowerCase()}`).join(", ") + ".";
   },
 };
 
 // ---------------------------------------------------------------------------
 // A session is one press of the button: one or more targets, whose results
-// are merged into one list. Each target's raw events are kept for export.
+// are merged into one list. Each target's raw events are kept for export
+// and for the by-site view.
 // ---------------------------------------------------------------------------
 let session = null;
 let filter = null; // a severity, or null for all
 
+// The tally buttons are made once and updated in place, so keyboard focus
+// stays on them while results stream in.
+const tallyButtons = {};
+
 function renderTally() {
   const counts = session ? session.counts : { fix: 0, review: 0, plan: 0, pass: 0 };
-  $("#tally").replaceChildren(...SEVS.map((s) => h("button", {
-    type: "button",
-    class: `sev-${s}${counts[s] ? "" : " zero"}`,
-    "aria-pressed": String(filter === s),
-    title: filter === s ? "Show all results" : `Show only ${LABEL[s].toLowerCase()}`,
-    onclick: () => { filter = filter === s ? null : s; applyFilter(); renderTally(); },
-  }, h("span", { class: "n", text: String(counts[s]) }), h("span", { class: "l", text: LABEL[s] }))));
+  for (const s of SEVS) {
+    let b = tallyButtons[s];
+    if (!b) {
+      const num = h("span", { class: "num" });
+      b = h("button", {
+        type: "button",
+        onclick: () => { filter = filter === s ? null : s; if (session) setView("issue"); applyFilter(); renderTally(); },
+      }, h("span", { class: "n" }, icon(s), num), h("span", { class: "l", text: LABEL[s] }));
+      b.num = num;
+      tallyButtons[s] = b;
+      $("#tally").append(b);
+    }
+    b.className = `sev-${s}${counts[s] ? "" : " zero"}`;
+    b.num.textContent = String(counts[s]);
+    b.setAttribute("aria-pressed", String(filter === s));
+    b.title = filter === s ? "Show all results" : `Show only ${LABEL[s].toLowerCase()}`;
+  }
 }
 
+// showPlaces shows a finding's places: all of them (up to "Show N more"),
+// or, while filtering by place, only the ones that match.
+function showPlaces(g, matches) {
+  g.places.forEach((p, k) => {
+    p.el.hidden = matches ? !matches.has(p) : !g.expanded && k >= WHERE_SHOWN;
+  });
+  if (matches) g.more.hidden = true;
+  else updateMore(g);
+}
+
+// applyFilter applies the severity filter and the text filter together.
+// Text matches a finding's title or its places, never the page's labels.
 function applyFilter() {
-  for (const g of document.querySelectorAll(".group")) {
-    g.classList.toggle("filtered-out", filter !== null && g.dataset.sev !== filter);
+  if (!session) return;
+  const q = $("#filter").value.trim().toLowerCase();
+  if (!$("#site-view").hidden) renderSiteView();
+  for (const g of session.groups.values()) {
+    const titleHit = !q || g.title.includes(q);
+    const hits = titleHit ? null : new Set(g.places.filter((p) => p.text.includes(q)));
+    const shown = titleHit || hits.size > 0;
+    g.li.classList.toggle("filtered-out", !shown);
+    showPlaces(g, shown && hits ? hits : null);
   }
-  if (filter === "pass" && session) showPasses(true);
+  for (const li of document.querySelectorAll(".passes > li, .gone > li")) {
+    li.classList.toggle("filtered-out", !!q && !li.textContent.toLowerCase().includes(q));
+  }
+  for (const sec of document.querySelectorAll(".group")) {
+    const sevOut = filter !== null && sec.dataset.sev !== filter;
+    const any = sec.querySelector(".finding:not(.filtered-out), .passes > li:not(.filtered-out), .gone > li:not(.filtered-out)");
+    sec.classList.toggle("filtered-out", sevOut || (q !== "" && !any));
+  }
+  // Open folded lists that hold matches; close the ones the filter opened.
+  for (const [s, show] of [["plan", showPlan], ["pass", showPasses]]) {
+    const list = session.sections[s].list;
+    const wanted = filter === s || (q !== "" && !!list.querySelector(":scope > li:not(.filtered-out)"));
+    if (wanted && list.hidden) { show(true); session.autoOpened[s] = true; }
+    else if (!wanted && session.autoOpened[s]) { show(false); session.autoOpened[s] = false; }
+  }
 }
 
 function startSession(targets) {
@@ -272,30 +369,51 @@ function startSession(targets) {
     kind,
     targets,
     multi: targets.length > 1,
-    runs: targets.map(() => []), // raw events per target, for export
-    groups: new Map(), // sev|title -> {whereList, meta, n}
+    runs: targets.map(() => []), // raw events per target
+    groups: new Map(), // sev|title -> {whereList, meta, n, more}
     places: new Set(), // sev|title|where, for comparing with the last audit
     counts: { fix: 0, review: 0, plan: 0, pass: 0 },
+    planPlaces: 0,
     checks: new Map(), // "i:checkId" or "i" (multi) -> row
     sections: {},
     started: performance.now(),
     done: 0,
     current: "",
+    site: null,
+    coverage: new Set(), // notes about parts that were skipped
+    failed: new Map(), // target index -> why it couldn't be checked
+    autoOpened: { plan: false, pass: false },
   };
   filter = null;
+  $("#filter").value = "";
   $("#empty").hidden = true;
+  $("#toolbar").hidden = false;
   $("#export").hidden = true;
+  $("#view-toggle").hidden = true;
+  $("#compare-sites").hidden = true;
   $("#diff").hidden = true;
+  $("#coverage").hidden = true;
+  setView("issue");
   const groups = $("#groups");
   groups.replaceChildren();
   for (const s of SEVS) {
     const count = h("span", { class: "count" });
     const list = s === "pass" ? h("ul", { class: "passes", hidden: true }) : h("ul", { class: "items" });
-    const sec = h("section", { class: `group sev-${s}`, "data-sev": s, hidden: true }, h("h2", {}, LABEL[s], count));
+    const sec = h("section", { class: `group sev-${s}`, "data-sev": s, hidden: true }, h("h2", {}, icon(s), LABEL[s], count));
     if (s === "pass") {
-      const btn = h("button", { type: "button", class: "toggle-passes", "aria-expanded": "false", onclick: () => showPasses(list.hidden) });
+      const btn = h("button", { type: "button", class: "linkish toggle-passes", "aria-expanded": "false", onclick: () => showPasses(list.hidden) });
       sec.append(btn);
       session.passToggle = btn;
+    }
+    if (s === "plan") {
+      // Fine-today findings are folded into one line so they don't crowd
+      // out the ones to act on.
+      list.hidden = true;
+      const summary = h("span");
+      const btn = h("button", { type: "button", class: "plan-summary", "aria-expanded": "false", onclick: () => showPlan(list.hidden) },
+        summary, h("span", { class: "linkish", text: "Show the migration list" }));
+      sec.append(btn);
+      session.planToggle = { btn, summary };
     }
     sec.append(list);
     groups.append(sec);
@@ -306,10 +424,10 @@ function startSession(targets) {
   $("#elapsed").textContent = "";
   $("#checks").replaceChildren();
   if (session.multi) {
-    $("#checks-title").textContent = `${targets.length} targets`;
+    $("#checks-title").textContent = `${targets.length} ${MODES[kind].noun || "targets"}`;
     $("#checks").append(...targets.map((t, i) => {
       const li = h("li", { class: "pending" }, h("span", { class: "st", "aria-hidden": "true" }), h("span", { class: "name", text: t }));
-      session.checks.set(String(i), { li, title: t, sevs: { fix: 0, review: 0, plan: 0, pass: 0 } });
+      session.checks.set(String(i), { li, title: t, sevs: { fix: 0, review: 0, plan: 0, pass: 0 }, keys: new Set() });
       return li;
     }));
   }
@@ -324,13 +442,14 @@ function onStart(i, ev) {
   if (session.multi) {
     const row = session.checks.get(String(i));
     row.li.className = "running";
+    row.title = ev.target;
     row.li.querySelector(".name").textContent = ev.target;
     return;
   }
   $("#checks-title").textContent = ev.target ? `Checking ${ev.target}` : "Checks";
   $("#checks").replaceChildren(...ev.checks.map((c) => {
     const li = h("li", { class: "pending" }, h("span", { class: "st", "aria-hidden": "true" }), h("span", { class: "name", text: c.title }));
-    session.checks.set(`${i}:${c.id}`, { li, title: c.title, sevs: { fix: 0, review: 0, plan: 0, pass: 0 } });
+    session.checks.set(`${i}:${c.id}`, { li, title: c.title, sevs: { fix: 0, review: 0, plan: 0, pass: 0 }, keys: new Set() });
     return li;
   }));
 }
@@ -352,23 +471,45 @@ function updatePassToggle() {
   session.passToggle.setAttribute("aria-expanded", String(!list.hidden));
 }
 
-function bump(sev, i, checkId) {
+function showPlan(open) {
+  const { list } = session.sections.plan;
+  list.hidden = !open;
+  session.planToggle.btn.setAttribute("aria-expanded", String(open));
+  session.planToggle.btn.querySelector(".linkish").textContent = open ? "Hide the migration list" : "Show the migration list";
+}
+
+function updatePlanSummary() {
+  const n = session.counts.plan, p = session.planPlaces;
+  session.planToggle.summary.textContent =
+    `Fine today but quantum-vulnerable: ${n} ${n === 1 ? "issue" : "issues"} in ${p} ${p === 1 ? "place" : "places"}.`;
+}
+
+// bump counts an issue once per check row (a title found in many places is
+// one issue there). Dots are added separately, once per issue overall, so
+// they always match the tally.
+function bump(sev, i, checkId, key) {
   const row = rowFor(i, checkId);
-  if (row) row.sevs[sev]++;
-  lattice.add(sev);
+  if (!row || (key && row.keys.has(key))) return;
+  if (key) row.keys.add(key);
+  row.sevs[sev]++;
 }
 
 function addFinding(i, ev) {
   const key = ev.sev + "|" + ev.title;
   let g = session.groups.get(key);
+  if (!g) lattice.add(ev.sev);
   const sec = session.sections[ev.sev];
   if (!g) {
     const id = "f" + session.groups.size;
     const whereList = h("ul", { class: "where" });
     const meta = h("span", { class: "f-meta" });
+    const more = h("button", { type: "button", class: "linkish more", hidden: true });
     const body = h("div", { class: "f-body", id, hidden: true },
-      h("div", {}, h("h3", { text: "Where" }), whereList),
+      ev.why ? h("p", { class: "why", text: ev.why }) : null,
+      h("div", {}, h("h3", { text: "Where" }), whereList, more),
       h("div", { class: "fix" }, h("h3", { text: "How to fix" }), renderFix(ev.fix)));
+    const chev = icon("chevron");
+    chev.classList.add("chev");
     const head = h("button", {
       type: "button", class: "f-head", "aria-expanded": "false", "aria-controls": id,
       onclick: () => {
@@ -376,23 +517,46 @@ function addFinding(i, ev) {
         head.setAttribute("aria-expanded", String(open));
         body.hidden = !open;
       },
-    }, h("span", { class: "f-title", text: ev.title }), meta, chevron());
-    const li = h("li", { class: `finding sev-${ev.sev} arrive` }, head, body);
+    }, h("span", { class: "f-title", text: ev.title }),
+      h("span", { class: "who" + (ev.who === "you" || !ev.who ? " you" : ""), text: WHO[ev.who] || WHO.you }),
+      meta, chev);
+    const li = h("li", { class: "finding arrive" }, head, body);
     li.addEventListener("animationend", () => li.classList.remove("arrive"), { once: true });
     sec.list.append(li);
     sec.sec.hidden = false;
-    g = { whereList, meta, n: 0 };
+    g = { li, whereList, meta, more, n: 0, expanded: false, title: ev.title.toLowerCase(), places: [] };
+    more.addEventListener("click", () => {
+      g.expanded = !g.expanded;
+      showPlaces(g, null);
+    });
     session.groups.set(key, g);
     session.counts[ev.sev]++;
     sec.count.textContent = String(sec.list.children.length);
     renderTally();
   }
   g.n++;
-  const place = key + "|" + stable(ev.where);
-  session.places.add(place);
-  g.whereList.append(h("li", { text: ev.where, "data-place": place }));
+  // Places are compared with the last audit. "Could not …" findings depend
+  // on the network, so they are left out of that.
+  const place = JSON.stringify([ev.sev, ev.title, stable(ev.where)]);
+  if (!ev.title.startsWith("Could not")) session.places.add(place);
+  else session.unreachable = true;
+  const placeEl = h("li", { text: ev.where, "data-place": place, hidden: !g.expanded && g.n > WHERE_SHOWN });
+  g.places.push({ el: placeEl, text: ev.where.toLowerCase() });
+  g.whereList.append(placeEl);
   g.meta.textContent = g.n === 1 ? "1 place" : `${g.n} places`;
-  bump(ev.sev, i, ev.check);
+  updateMore(g);
+  if (ev.sev === "plan") {
+    session.planPlaces++;
+    updatePlanSummary();
+  }
+  bump(ev.sev, i, ev.check, key);
+  if ($("#filter").value) applyFilter();
+}
+
+function updateMore(g) {
+  g.more.hidden = g.n <= WHERE_SHOWN;
+  g.more.textContent = g.expanded ? "Show fewer" : `Show ${g.n - WHERE_SHOWN} more`;
+  g.more.setAttribute("aria-expanded", String(g.expanded));
 }
 
 // stable drops parts of a place that change on every run (timestamps in
@@ -401,32 +565,40 @@ function stable(where) {
   return where.replace(/\d{4}-\d\d-\d\dT[\d:.]+(Z|[+-]\d\d:\d\d)?/g, "");
 }
 
-// renderFix shows prose as paragraphs and indented lines as copyable code.
+function codeBlock(src) {
+  const btn = h("button", { type: "button", class: "copy", text: "Copy" });
+  btn.addEventListener("click", async () => {
+    try {
+      await navigator.clipboard.writeText(src);
+      btn.textContent = "Copied";
+    } catch {
+      btn.textContent = "Select and copy";
+    }
+    setTimeout(() => (btn.textContent = "Copy"), 1600);
+  });
+  return h("div", { class: "code" }, h("pre", {}, h("code", { text: src })), btn);
+}
+
+// renderFix turns fix text into steps: a prose line starts a step and the
+// indented (command) lines after it are its code. A prose line that
+// continues the previous sentence is joined to it. Steps are numbered only
+// when they are a sequence of commands; otherwise they read as paragraphs.
 function renderFix(text) {
-  const out = [];
-  let code = [];
-  const flush = () => {
-    if (!code.length) return;
-    const src = code.join("\n");
-    const btn = h("button", { type: "button", class: "copy", text: "Copy" });
-    btn.addEventListener("click", async () => {
-      try {
-        await navigator.clipboard.writeText(src);
-        btn.textContent = "Copied";
-      } catch {
-        btn.textContent = "Select and copy";
-      }
-      setTimeout(() => (btn.textContent = "Copy"), 1600);
-    });
-    out.push(h("div", { class: "code" }, h("pre", {}, h("code", { text: src })), btn));
-    code = [];
-  };
+  const steps = [];
   for (const line of (text || "").split("\n")) {
-    if (line.startsWith("    ")) code.push(line.slice(4));
-    else { flush(); if (line.trim()) out.push(h("p", { text: line })); }
+    const last = steps[steps.length - 1];
+    if (line.startsWith("    ")) {
+      if (!last) steps.push({ text: "", code: [line.slice(4)] });
+      else last.code.push(line.slice(4));
+    } else if (line.trim()) {
+      if (last && !last.code.length && !/[.:!?]$/.test(last.text)) last.text += " " + line.trim();
+      else steps.push({ text: line.trim(), code: [] });
+    }
   }
-  flush();
-  return out;
+  const parts = (s) => [s.text ? h("span", { text: s.text }) : null, s.code.length ? codeBlock(s.code.join("\n")) : null];
+  const sequence = steps.length > 1 && steps.filter((s) => s.code.length).length > 1;
+  if (!sequence) return h("div", {}, steps.flatMap(parts));
+  return h("ol", { class: "steps" }, steps.map((s) => h("li", {}, ...parts(s))));
 }
 
 function addPass(i, ev) {
@@ -438,18 +610,45 @@ function addPass(i, ev) {
   updatePassToggle();
   renderTally();
   bump("pass", i, ev.check);
+  lattice.add("pass");
+  if ($("#filter").value) applyFilter();
 }
 
+// Notes that say part of the audit was skipped change how far the results
+// can be trusted, so they go in one callout above the findings.
+const COVERAGE = /^Not running as administrator|^Could not read/i;
+
 function addNote(i, ev) {
+  if (COVERAGE.test(ev.text)) {
+    session.coverage.add(ev.text);
+    const box = $("#coverage");
+    box.replaceChildren(icon("review"), h("div", {},
+      h("strong", { text: "Partial audit. " }),
+      "Some things could not be checked, so problems there would not show up here:",
+      h("ul", {}, [...session.coverage].map((t) => h("li", { text: t })))));
+    box.hidden = false;
+    return;
+  }
   if (session.multi) return; // per-check notes don't fit the per-target list
   const row = rowFor(i, ev.check);
   if (row) row.li.append(h("span", { class: "note", text: ev.text }));
 }
 
-function markDone(row) {
-  const worst = SEVS.find((s) => s !== "pass" && row.sevs[s]);
-  row.li.className = "done" + (worst ? " has-" + worst : "");
+function worstOf(sevs) {
+  return SEVS.find((s) => s !== "pass" && sevs[s]) || "pass";
+}
+
+function markDone(row, failure) {
+  row.li.className = "done";
+  const st = row.li.querySelector(".st, .ico");
+  st.replaceWith(icon(failure ? "review" : worstOf(row.sevs)));
+  if (failure) {
+    row.li.querySelector(".counts")?.remove();
+    row.li.querySelector(".name").after(h("span", { class: "counts", text: "Could not be checked: " + failure }));
+    return;
+  }
   const parts = SEVS.filter((s) => row.sevs[s]).map((s) => `${row.sevs[s]} ${LABEL[s].toLowerCase()}`);
+  row.li.querySelector(".counts")?.remove();
   if (parts.length || !row.li.querySelector(".note")) {
     row.li.querySelector(".name").after(h("span", { class: "counts", text: parts.length ? parts.join(", ") : "Nothing to report" }));
   }
@@ -472,13 +671,16 @@ function targetDone(i) {
   session.done++;
   if (session.multi) {
     const row = session.checks.get(String(i));
-    if (row) markDone(row);
+    if (row) markDone(row, session.failed.get(i));
   }
   updateHeadline();
 }
 
+// sentence ends a message from the server with a full stop.
+const sentence = (msg) => /[.!?]$/.test(msg) ? msg : msg + ".";
+
 function sessionName() {
-  if (session.multi) return `${session.targets.length} targets`;
+  if (session.multi) return `${session.targets.length} ${MODES[session.kind].noun || "targets"}`;
   return session.kind === "local" ? hostname || "this computer" : session.targets[0];
 }
 
@@ -487,21 +689,169 @@ function updateHeadline(summary, stopped) {
   const hl = $("#headline");
   const lede = $("#lede");
   if (!summary) {
-    if (session.multi) hl.textContent = `Scanning ${Math.min(session.done + 1, session.targets.length)} of ${session.targets.length} targets…`;
+    if (session.multi) hl.textContent = `Scanning ${Math.min(session.done + 1, session.targets.length)} of ${session.targets.length} ${MODES[session.kind].noun}…`;
     else hl.textContent = session.current ? `Checking ${session.current.toLowerCase()}…` : `Auditing ${name}…`;
     lede.textContent = "Results appear below as each check finishes.";
     return;
   }
   const { fix, review, plan } = summary;
+  const on = session.multi ? "across" : "on";
+  const failed = session.failed.size;
+  if (failed === session.targets.length && !stopped) {
+    hl.textContent = session.multi ? `None of the ${name} could be checked.` : `Could not audit ${name}.`;
+    lede.textContent = sentence([...session.failed.values()][0]) + " Check the address and try again.";
+    return;
+  }
   if (stopped) hl.textContent = `Stopped. Partial results for ${name}.`;
-  else if (fix) hl.textContent = `${fix} ${fix === 1 ? "thing" : "things"} to fix on ${name}.`;
-  else if (review) hl.textContent = `Nothing urgent on ${name}. ${review} to review.`;
-  else hl.textContent = `${name} ${session.multi ? "meet" : "meets"} the guidance today.`;
+  else if (fix) hl.textContent = `${fix} ${fix === 1 ? "thing" : "things"} to fix ${on} ${name}.`;
+  else if (review) hl.textContent = `Nothing urgent ${on} ${name}. ${review} to review.`;
+  else hl.textContent = `${session.multi ? "All " + name : name} ${session.multi ? "meet" : "meets"} the guidance today.`;
   const bits = [];
-  if (fix) bits.push("Start with the must-fix items: each one shows where it was found and the exact change to make.");
+  if (fix) bits.push("Start with the must-fix items: each says where, who can fix it and the exact change.");
   if (plan) bits.push(`${plan} ${plan === 1 ? "item is" : "items are"} fine today but quantum-vulnerable, so keep ${plan === 1 ? "it" : "them"} on your migration list.`);
   if (!bits.length) bits.push("Run it again after changes, or scan another server.");
+  if (failed) bits.unshift(`${failed} of ${session.targets.length} could not be checked; see the list on the right.`);
   lede.textContent = bits.join(" ");
+}
+
+// ---------------------------------------------------------------------------
+// By site: one row per target, one column per key requirement, built from
+// each target's findings and inventory records.
+// ---------------------------------------------------------------------------
+const cell = (state, text) => ({ state, text });
+const SHORT_GROUP = { CurveP256: "P-256", CurveP384: "P-384", CurveP521: "P-521" };
+
+function keyCell(a) {
+  const name = a.algorithm === "ECDSA" ? "ECDSA " + a.curve : a.size ? `${a.algorithm} ${a.size}` : a.algorithm;
+  if (/ML-DSA/.test(a.algorithm)) return cell("pass", name);
+  const weak = a.algorithm === "DSA" || (a.algorithm === "RSA" && a.size < 3072) || (a.algorithm === "ECDSA" && a.curve === "P-256");
+  return cell(weak ? "fix" : "plan", name);
+}
+
+const SITE_COLUMNS = {
+  tls: {
+    names: ["Post-quantum key exchange", "ML-KEM-1024 (CNSA 2.0)", "TLS 1.3", "TLS 1.0 and 1.1 off", "Forward secrecy only", "Certificate key"],
+    cells(f, assets) {
+      const proto = assets.find((a) => a.kind === "protocol") || {};
+      const cert = assets.find((a) => a.kind === "certificate");
+      const kx = proto.keyExchange || [], vers = proto.versions || [];
+      const pq = kx.filter((k) => /MLKEM/i.test(k));
+      const old = ["TLS 1.0", "TLS 1.1"].filter((v) => vers.includes(v)).map((v) => v.slice(4));
+      const noFS = f("Cipher suites without forward secrecy"), broken = f("Broken ciphers");
+      const certCell = cert ? keyCell(cert) : cell("review", "None");
+      if (cert && f("Certificate has expired")) {
+        certCell.text += ", expired";
+        certCell.state = "fix";
+      }
+      return [
+        pq.length ? cell("pass", pq[0]) : cell("fix", kx[0] ? "No, " + (SHORT_GROUP[kx[0]] || kx[0]) : "No"),
+        kx.includes("SecP384r1MLKEM1024") ? cell("pass", "Yes") : pq.length ? cell("plan", "768 only") : cell("fix", "No"),
+        vers.includes("TLS 1.3") ? cell("pass", "Yes") : cell("fix", "No"),
+        old.length ? cell("fix", old.join(" and ") + " accepted") : cell("pass", "Yes"),
+        noFS || broken ? cell("fix", [noFS && "RSA key exchange", broken && "RC4 or 3DES"].filter(Boolean).join(", ")) : cell("pass", "Yes"),
+        certCell,
+      ];
+    },
+  },
+  ssh: {
+    names: ["Post-quantum key exchange", "Weak key exchange off", "Ciphers", "MACs", "Host keys", "OpenSSH"],
+    cells(f, assets) {
+      const proto = assets.find((a) => a.kind === "protocol") || {};
+      const kx = proto.keyExchange || [];
+      const mlkem = kx.find((k) => k.includes("mlkem")), sntrup = kx.find((k) => k.includes("sntrup"));
+      const hostKeys = assets.filter((a) => a.kind === "key").map(keyCell);
+      const worst = ["fix", "review", "plan", "pass"].find((s) => hostKeys.some((c) => c.state === s)) || "review";
+      const banner = (proto.versions || [""])[0].replace(/^SSH-2\.0-/, "");
+      return [
+        mlkem ? cell("pass", mlkem.replace(/-sha\d+$/, "")) : sntrup ? cell("review", "sntrup761 only") : cell("fix", "No"),
+        f("Weak key exchange allowed") ? cell("fix", "SHA-1 or small groups") : cell("pass", "Yes"),
+        f("Weak ciphers allowed") ? cell("fix", "Weak ones offered") : cell("pass", "OK"),
+        f("Weak MACs allowed") ? cell("fix", "Weak ones offered") : f("Legacy MACs") ? cell("plan", "SHA-1 offered") : cell("pass", "OK"),
+        cell(f("Remote server signs with RSA SHA-1") ? "fix" : worst, hostKeys.map((c) => c.text).join(", ") || "Unknown"),
+        f("OpenSSH is too old") ? cell("fix", banner) : f("OpenSSH does not support ML-KEM") ? cell("review", banner) : cell("pass", banner || "Unknown"),
+      ];
+    },
+  },
+};
+
+function siteRows() {
+  const spec = SITE_COLUMNS[session.kind];
+  return session.runs.map((events, i) => {
+    const start = events.find((e) => e.type === "start");
+    const findings = events.filter((e) => e.type === "finding");
+    const assets = events.filter((e) => e.type === "asset").map((e) => e.asset);
+    const f = (prefix) => findings.some((x) => x.title.startsWith(prefix));
+    const fixTitles = new Set(findings.filter((x) => x.sev === "fix").map((x) => x.title));
+    const unreachable = f("Could not reach") || f("Could not connect");
+    const finished = events.some((e) => e.type === "done");
+    const missing = session.failed.get(i) || (!finished ? "Stopped before it finished" : "");
+    const top = [...new Map(findings.filter((x) => x.sev === "fix" || x.sev === "review").map((x) => [x.title, x])).values()]
+      .sort((a, b) => SEVS.indexOf(a.sev) - SEVS.indexOf(b.sev)).slice(0, 3);
+    return {
+      i,
+      name: start?.target || session.targets[i],
+      fix: fixTitles.size,
+      unreachable,
+      checked: !missing && !unreachable,
+      cells: missing ? spec.names.map((_, k) => cell("none", k ? "" : "Not checked: " + missing))
+        : unreachable ? spec.names.map((_, k) => cell("review", k ? "" : "Could not connect"))
+          : spec.cells(f, assets),
+      top,
+    };
+  }).sort((a, b) => b.fix - a.fix || a.name.localeCompare(b.name));
+}
+
+function renderSiteView() {
+  const spec = SITE_COLUMNS[session.kind];
+  const q = $("#filter").value.trim().toLowerCase();
+  const rows = siteRows().filter((r) => !q || r.name.toLowerCase().includes(q));
+  if (!rows.length) {
+    $("#site-view").replaceChildren(h("p", { class: "hint", text: `No ${MODES[session.kind].noun} match "${q}".` }));
+    return;
+  }
+  const checked = rows.filter((r) => r.checked);
+  if (session.site == null) session.site = rows[0]?.i;
+  const sel = rows.find((r) => r.i === session.site) || rows[0];
+  const cellEl = (c) => h("td", {}, h("span", { class: "cell" }, c.state === "none" ? null : icon(c.state), h("span", { text: c.text })));
+  const table = h("table", { class: "site-grid" },
+    h("thead", {}, h("tr", {}, h("th", { scope: "col", text: MODES[session.kind].label || "Target" }),
+      spec.names.map((n) => h("th", { scope: "col", text: n })), h("th", { scope: "col", class: "num", text: "Must fix" }))),
+    h("tbody", {}, rows.map((r) => h("tr", { class: r.i === sel.i ? "selected" : null },
+      h("th", { scope: "row" }, h("button", {
+        type: "button", class: "site", text: r.name, "aria-pressed": String(r.i === sel.i), "data-i": String(r.i),
+        onclick: () => {
+          session.site = r.i;
+          renderSiteView();
+          $(`.site-grid .site[data-i="${r.i}"]`)?.focus(); // the grid was rebuilt
+        },
+      })),
+      r.cells.map(cellEl),
+      h("td", { class: "num", text: r.checked ? String(r.fix) : "—" })))),
+    h("tfoot", {}, h("tr", {}, h("th", { scope: "row", text: `Across ${checked.length} checked` }),
+      spec.names.map((_, k) => h("td", { text: `${checked.filter((r) => r.cells[k].state === "pass").length} of ${checked.length}` })),
+      h("td", { class: "num", text: String(rows.reduce((a, r) => a + r.fix, 0)) }))));
+  const detail = h("section", { class: "site-detail", "aria-live": "polite" },
+    h("h3", { text: sel.top.length ? `${sel.name}: change these first` : `${sel.name}: nothing to fix or review` }),
+    sel.top.length ? h("ul", {}, sel.top.map((x) => h("li", {},
+      h("strong", {}, icon(x.sev), x.title), h("span", { text: x.why || "" })))) : null);
+  $("#site-view").replaceChildren(h("div", { class: "grid-wrap" }, table), detail);
+}
+
+function setView(v) {
+  for (const b of document.querySelectorAll("[data-view]")) b.setAttribute("aria-pressed", String(b.dataset.view === v));
+  $("#groups").hidden = v !== "issue";
+  $("#site-view").hidden = v !== "site";
+  // The grid needs the width; the side list would only repeat it.
+  $(".results-body").classList.toggle("wide", v === "site");
+  if (v === "site" && session) renderSiteView();
+}
+
+// After a multi-target scan the side list shows the targets worst first.
+function sortTargetList() {
+  const items = [...session.checks.entries()].map(([k, row]) => ({ row, fix: row.sevs.fix, review: row.sevs.review, k }));
+  items.sort((a, b) => b.fix - a.fix || b.review - a.review);
+  $("#checks").replaceChildren(...items.map((x) => x.row.li));
+  $("#checks-title").textContent = `${MODES[session.kind].label}, worst first`;
 }
 
 // ---------------------------------------------------------------------------
@@ -512,11 +862,16 @@ function sessionKey() {
   return "pqc-last-" + session.kind + ":" + targets.join(",");
 }
 
+// compareWithLast marks what is new and what was fixed since the last
+// complete audit of the same targets. Incomplete audits are not compared,
+// and not saved, so a network hiccup never shows up as "fixed".
 function compareWithLast() {
+  if (session.failed.size || session.unreachable) return;
   const key = sessionKey();
-  const prev = JSON.parse(localStorage.getItem(key) || "null");
-  localStorage.setItem(key, JSON.stringify({ at: Date.now(), places: [...session.places] }));
-  if (!prev) return;
+  const prev = store.get(key, null);
+  store.set(key, { v: 2, at: Date.now(), places: [...session.places] });
+  store.prune("pqc-last-", 30);
+  if (!prev || prev.v !== 2 || !Array.isArray(prev.places)) return;
   const before = new Set(prev.places);
   const fresh = [...session.places].filter((p) => !before.has(p));
   const gone = prev.places.filter((p) => !session.places.has(p));
@@ -526,20 +881,20 @@ function compareWithLast() {
   const when = new Date(prev.at).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
   const diff = $("#diff");
   if (!fresh.length && !gone.length) {
-    diff.replaceChildren(`No changes since the last audit (${when}).`);
+    diff.replaceChildren(`No changes since the last audit on ${when}.`);
   } else {
-    diff.replaceChildren(`Since the last audit (${when}): `,
+    diff.replaceChildren(`Since the last audit on ${when}: `,
       h("span", { class: "new", text: `${fresh.length} new` }), ", ",
       h("span", { class: "fixed", text: `${gone.length} fixed` }), ".");
   }
   diff.hidden = false;
   if (gone.length) {
     const list = h("ul", { class: "gone" }, gone.map((p) => {
-      const [, title, where] = p.split("|");
+      const [, title, where] = JSON.parse(p);
       return h("li", {}, h("strong", { text: title }), " ", where);
     }));
     $("#groups").append(h("section", { class: "group sev-gone", "data-sev": "gone" },
-      h("h2", {}, "Fixed since the last audit", h("span", { class: "count", text: String(gone.length) })), list));
+      h("h2", {}, icon("pass"), "Fixed since the last audit", h("span", { class: "count", text: String(gone.length) })), list));
   }
 }
 
@@ -551,10 +906,18 @@ function finish(stopped) {
   $("#elapsed").textContent = stopped ? `Stopped after ${secs}s` : `Finished in ${secs}s`;
   updateHeadline(session.counts, stopped);
   if (!stopped) compareWithLast();
-  $("#export").hidden = session.runs.every((r) => r.length === 0);
+  const hasResults = session.runs.some((r) => r.length);
+  $("#export").hidden = !hasResults;
+  if (session.multi && session.kind !== "local" && hasResults) {
+    $("#view-toggle").hidden = false;
+    $("#compare-sites").hidden = false;
+    $("#compare-sites").textContent = `Compare ${MODES[session.kind].noun} side by side`;
+    sortTargetList();
+  }
   // Open the first must-fix finding so the next step is visible.
   const firstFix = session.sections.fix.list.querySelector(".f-head");
-  if (firstFix && !stopped) firstFix.click();
+  if (firstFix && !stopped && !document.querySelector('.f-head[aria-expanded="true"]')) firstFix.click();
+  applyFilter();
   setRunning(false);
 }
 
@@ -578,6 +941,8 @@ async function exportReport(format, btn) {
     a.click();
     a.remove();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
+  } catch {
+    showBanner("The report could not be downloaded. Is PQC Audit still running?");
   } finally {
     btn.disabled = false;
   }
@@ -596,6 +961,8 @@ function setRunning(on) {
   for (const b of document.querySelectorAll(".modes button")) b.disabled = on;
   $("#target").disabled = on;
   $("#git-remotes").disabled = on;
+  $("#target-file").disabled = on;
+  for (const b of document.querySelectorAll("#recent button")) b.disabled = on;
   if (!on) updateRunLabel();
 }
 
@@ -613,28 +980,37 @@ async function runOne(i, target) {
   const dec = new TextDecoder();
   let buf = "";
   let finished = false;
+  const handle = (line) => {
+    if (!line.trim()) return;
+    let ev;
+    try {
+      ev = JSON.parse(line);
+    } catch {
+      return; // a garbled line: skip it rather than abandon the stream
+    }
+    session.runs[i].push(ev);
+    switch (ev.type) {
+      case "start": onStart(i, ev); break;
+      case "check": checkState(i, ev); break;
+      case "finding": addFinding(i, ev); break;
+      case "pass": addPass(i, ev); break;
+      case "note": addNote(i, ev); break;
+      case "done": finished = true; break;
+      // "asset" events feed the export and the by-site view.
+    }
+  };
   for (;;) {
     const { value, done } = await reader.read();
     if (done) break;
     buf += dec.decode(value, { stream: true });
     let nl;
     while ((nl = buf.indexOf("\n")) >= 0) {
-      const line = buf.slice(0, nl);
+      handle(buf.slice(0, nl));
       buf = buf.slice(nl + 1);
-      if (!line) continue;
-      const ev = JSON.parse(line);
-      session.runs[i].push(ev);
-      switch (ev.type) {
-        case "start": onStart(i, ev); break;
-        case "check": checkState(i, ev); break;
-        case "finding": addFinding(i, ev); break;
-        case "pass": addPass(i, ev); break;
-        case "note": addNote(i, ev); break;
-        case "done": finished = true; break;
-        // "asset" events are kept for export but not shown.
-      }
     }
   }
+  handle(buf + dec.decode());
+  if (!finished) throw new Error("The connection to PQC Audit closed before this audit finished.");
   targetDone(i);
   return finished;
 }
@@ -670,6 +1046,7 @@ async function scan() {
         if (e.name === "AbortError") { stopped = true; return; }
         if (e.message === "access") { stopped = true; controller.abort(); return; }
         errors.push(`${targets[i] || "This computer"}: ${e.message}`);
+        session.failed.set(i, e.message);
         targetDone(i);
       }
     }
@@ -704,6 +1081,7 @@ async function quit() {
   document.title = "PQC Audit (stopped)";
   $("#quit").remove();
   $("#host").replaceChildren();
+  $(".modes").remove();
   $("#banner").hidden = true;
   $("main").replaceChildren(h("section", { class: "stopped" },
     h("h1", { text: "PQC Audit has stopped." }),
@@ -712,6 +1090,8 @@ async function quit() {
 
 // ---------------------------------------------------------------------------
 document.addEventListener("DOMContentLoaded", () => {
+  syncThemeButtons();
+  for (const b of document.querySelectorAll("[data-set-theme]")) b.addEventListener("click", () => setTheme(b.dataset.setTheme));
   $("#quit").addEventListener("click", quit);
   lattice.build();
   renderTally();
@@ -721,7 +1101,7 @@ document.addEventListener("DOMContentLoaded", () => {
   $(".modes").addEventListener("keydown", (e) => {
     const keys = Object.keys(MODES);
     const step = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[e.key];
-    if (!step) return;
+    if (!step || controller) return;
     e.preventDefault();
     const next = keys[(keys.indexOf(kind) + step + keys.length) % keys.length];
     setMode(next);
@@ -742,7 +1122,10 @@ document.addEventListener("DOMContentLoaded", () => {
     autosize();
     updateRunLabel();
   });
+  $("#filter").addEventListener("input", applyFilter);
+  for (const b of document.querySelectorAll("[data-view]")) b.addEventListener("click", () => setView(b.dataset.view));
+  $("#compare-sites").addEventListener("click", () => { setView("site"); $("#site-view").scrollIntoView({ behavior: "smooth", block: "start" }); });
   for (const b of document.querySelectorAll(".export button")) b.addEventListener("click", () => exportReport(b.dataset.format, b));
   $("#scan-form").addEventListener("submit", (e) => { e.preventDefault(); if (controller) scan(); else scanning = scan(); });
-  boot();
+  boot().catch(() => showBanner("Could not reach PQC Audit. Is it still running in the terminal?"));
 });

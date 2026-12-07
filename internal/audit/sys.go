@@ -41,8 +41,23 @@ type sysEnv struct {
 	mldsaKeys                            bool   // this ssh supports a post-quantum key type
 }
 
+// winOpenSSH is Windows' bundled OpenSSH program name, or "" elsewhere.
+func winOpenSSH(name string) string {
+	root := os.Getenv("SystemRoot")
+	if runtime.GOOS != "windows" || root == "" {
+		return ""
+	}
+	return filepath.Join(root, "System32", "OpenSSH", name)
+}
+
+// lookPath returns the first program found: absolute paths as given, bare
+// names on PATH. Relative paths are never used, so nothing is run from the
+// current directory.
 func lookPath(names ...string) string {
 	for _, n := range names {
+		if n == "" || (!filepath.IsAbs(n) && strings.ContainsAny(n, `/\`)) {
+			continue
+		}
 		if filepath.IsAbs(n) {
 			if _, err := os.Stat(n); err == nil {
 				return n
@@ -98,10 +113,9 @@ func newSysEnv(ctx context.Context, opts LocalOptions) *sysEnv {
 		e.users = allUsers(e.user, e.home)
 	}
 
-	sys32 := filepath.Join(os.Getenv("SystemRoot"), "System32", "OpenSSH")
-	e.ssh = lookPath("ssh", filepath.Join(sys32, "ssh.exe"))
-	e.sshd = lookPath("sshd", "/usr/sbin/sshd", "/usr/local/sbin/sshd", filepath.Join(sys32, "sshd.exe"))
-	e.keygen = lookPath("ssh-keygen", filepath.Join(sys32, "ssh-keygen.exe"))
+	e.ssh = lookPath("ssh", winOpenSSH("ssh.exe"))
+	e.sshd = lookPath("sshd", "/usr/sbin/sshd", "/usr/local/sbin/sshd", winOpenSSH("sshd.exe"))
+	e.keygen = lookPath("ssh-keygen", winOpenSSH("ssh-keygen.exe"))
 	e.git = lookPath("git")
 	e.openssl = lookPath("openssl")
 	e.gpg = lookPath("gpg", "gpg2")

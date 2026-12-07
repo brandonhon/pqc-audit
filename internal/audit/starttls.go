@@ -67,21 +67,80 @@ func displayTarget(host, port, proto string) string {
 	return hp
 }
 
-// readSMTPReply reads one (possibly multi-line) SMTP or FTP reply and
-// returns its code.
-func readSMTPReply(br *bufio.Reader) (string, error) {
+// maxLine caps any line read from a server, so a hostile one can't make
+// the audit buffer an endless line.
+const maxLine = 4096
+
+// readLine reads one line of at most maxLine bytes.
+func readLine(br *bufio.Reader) (string, error) {
+	var b []byte
 	for {
-		line, err := br.ReadString('\n')
+		c, err := br.ReadByte()
 		if err != nil {
 			return "", err
 		}
-		if len(line) < 4 {
-			return "", errors.New("short reply")
+		b = append(b, c)
+		if c == '\n' {
+			return string(b), nil
 		}
-		if line[3] != '-' {
-			return line[:3], nil
+		if len(b) >= maxLine {
+			return "", errors.New("line too long")
 		}
 	}
+}
+
+// readSMTPReply reads one SMTP or FTP reply and returns its code. A
+// multi-line reply starts "NNN-" and ends with a line starting "NNN "; the
+// lines between may hold any text (RFC 959, RFC 5321).
+func readSMTPReply(br *bufio.Reader) (string, error) {
+	line, err := readLine(br)
+	if err != nil {
+		return "", err
+	}
+	if len(line) < 3 {
+		return "", errors.New("short reply")
+	}
+	code := line[:3]
+	if len(line) < 4 || line[3] != '-' {
+		return code, nil
+	}
+	for {
+		line, err = readLine(br)
+		if err != nil {
+			return "", err
+		}
+		if strings.HasPrefix(line, code+" ") || strings.TrimRight(line, "\r\n") == code {
+			return code, nil
+		}
+	}
+}
+
+// readBER reads one BER-encoded LDAP message, however the server splits it.
+func readBER(r io.Reader) ([]byte, error) {
+	var hdr [2]byte
+	if _, err := io.ReadFull(r, hdr[:]); err != nil {
+		return nil, err
+	}
+	n := int(hdr[1])
+	if n&0x80 != 0 { // long form: the next n&0x7f bytes hold the length
+		lb := make([]byte, n&0x7f)
+		if len(lb) == 0 || len(lb) > 3 {
+			return nil, errors.New("bad LDAP reply")
+		}
+		if _, err := io.ReadFull(r, lb); err != nil {
+			return nil, err
+		}
+		n = 0
+		for _, b := range lb {
+			n = n<<8 | int(b)
+		}
+	}
+	if n > 64<<10 {
+		return nil, errors.New("LDAP reply too long")
+	}
+	body := make([]byte, n)
+	_, err := io.ReadFull(r, body)
+	return body, err
 }
 
 // startTLS runs a protocol's preamble on conn so the next bytes are a TLS
@@ -99,15 +158,21 @@ func startTLS(conn net.Conn, proto string) error {
 		}
 		return nil
 	}
+	// line waits for a line starting with prefix. Untagged IMAP lines
+	// ("* CAPABILITY ...") may come first and are skipped.
 	line := func(prefix string) error {
-		l, err := br.ReadString('\n')
-		if err != nil {
-			return err
+		for {
+			l, err := readLine(br)
+			if err != nil {
+				return err
+			}
+			if strings.HasPrefix(l, prefix) {
+				return nil
+			}
+			if !strings.HasPrefix(l, "* ") {
+				return fmt.Errorf("unexpected reply %q", strings.TrimSpace(l))
+			}
 		}
-		if !strings.HasPrefix(l, prefix) {
-			return fmt.Errorf("unexpected reply %q", strings.TrimSpace(l))
-		}
-		return nil
 	}
 
 	var err error
@@ -154,9 +219,8 @@ func startTLS(conn net.Conn, proto string) error {
 		oid := "1.3.6.1.4.1.1466.20037"
 		req := append([]byte{0x30, 0x1d, 0x02, 0x01, 0x01, 0x77, 0x18, 0x80, byte(len(oid))}, oid...)
 		if err = send(string(req)); err == nil {
-			resp := make([]byte, 512)
-			var n int
-			if n, err = conn.Read(resp); err == nil && !bytes.Contains(resp[:n], []byte{0x0a, 0x01, 0x00}) {
+			var resp []byte
+			if resp, err = readBER(conn); err == nil && !bytes.Contains(resp, []byte{0x0a, 0x01, 0x00}) {
 				err = errors.New("server refused StartTLS")
 			}
 		}

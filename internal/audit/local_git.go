@@ -45,35 +45,53 @@ func parseGitConfig(path string) map[string][]string {
 			continue
 		}
 		k, v, _ := strings.Cut(l, "=")
-		out[section+"."+strings.ToLower(strings.TrimSpace(k))] = append(out[section+"."+strings.ToLower(strings.TrimSpace(k))],
-			strings.Trim(strings.TrimSpace(v), `"`))
+		v = strings.TrimSpace(v)
+		if !strings.HasPrefix(v, `"`) { // an unquoted value ends at a comment
+			if i := strings.IndexAny(v, "#;"); i >= 0 {
+				v = strings.TrimSpace(v[:i])
+			}
+		}
+		key := section + "." + strings.ToLower(strings.TrimSpace(k))
+		out[key] = append(out[key], strings.Trim(v, `"`))
 	}
 	return out
 }
 
-// sshHostFromURL returns the SSH host (or ssh config alias) of a git remote.
+// sshHostFromURL returns the SSH host (or ssh config alias) of a git
+// remote, with ":port" when the URL names one.
 func sshHostFromURL(u string) string {
 	switch {
 	case strings.HasPrefix(u, "ssh://"), strings.HasPrefix(u, "git+ssh://"), strings.HasPrefix(u, "ssh+git://"):
 		h := u[strings.Index(u, "://")+3:]
-		if i := strings.Index(h, "@"); i >= 0 {
+		h, _, _ = strings.Cut(h, "/")
+		if i := strings.LastIndex(h, "@"); i >= 0 {
 			h = h[i+1:]
 		}
-		h, _, _ = strings.Cut(h, "/")
-		if host, _, err := net.SplitHostPort(h); err == nil {
-			return host
+		if host, port, err := net.SplitHostPort(h); err == nil {
+			if port == "" || port == "22" {
+				return host
+			}
+			return net.JoinHostPort(host, port)
 		}
-		return h
+		return strings.Trim(h, "[]")
 	case strings.Contains(u, "://"):
 		return "" // https, file, ...
 	}
-	// scp-like: [user@]host:path, but not a Windows path such as C:\repo
-	h, _, ok := strings.Cut(u, ":")
-	if !ok || strings.ContainsAny(h, `/\`) || len(h) == 1 {
+	// scp-like: [user@]host:path or [user@][v6addr]:path, but not a
+	// Windows path such as C:\repo.
+	rest := u
+	if i := strings.Index(rest, "@"); i >= 0 && i < strings.IndexAny(rest+":", ":[") {
+		rest = rest[i+1:]
+	}
+	if strings.HasPrefix(rest, "[") {
+		if end := strings.Index(rest, "]:"); end > 0 {
+			return rest[1:end]
+		}
 		return ""
 	}
-	if i := strings.Index(h, "@"); i >= 0 {
-		h = h[i+1:]
+	h, _, ok := strings.Cut(rest, ":")
+	if !ok || strings.ContainsAny(h, `/\`) || len(h) <= 1 {
+		return ""
 	}
 	return h
 }
@@ -98,7 +116,7 @@ func (e *sysEnv) checkGitConfig(r *Reporter, path, label string, cfg map[string]
 		e.checkSigningKey(r, label, last(cfg["user.signingkey"]), sshDir)
 	}
 	for k, urls := range cfg {
-		if !strings.HasPrefix(k, "remote.") || !strings.HasSuffix(k, ".url") {
+		if !strings.HasPrefix(k, "remote.") || !strings.HasSuffix(k, ".url") && !strings.HasSuffix(k, ".pushurl") {
 			continue
 		}
 		for _, u := range urls {
@@ -119,6 +137,9 @@ func last(v []string) string {
 func (e *sysEnv) checkSigningKey(r *Reporter, label, sk, sshDir string) {
 	switch {
 	case sk == "":
+	case strings.HasPrefix(sk, "ssh-") || strings.HasPrefix(sk, "ecdsa-") || strings.HasPrefix(sk, "sk-"):
+		sk = "key::" + sk // git also accepts the key itself, without "key::"
+		fallthrough
 	case strings.HasPrefix(sk, "key::"):
 		if k, _, err := ParseKeyLine(strings.TrimPrefix(sk, "key::")); err == nil {
 			e.reportKey(r, "signing", label+" (user.signingkey, inline "+k.String()+" key)", k)
@@ -251,11 +272,23 @@ func (e *sysEnv) checkGitRemotes(ctx context.Context, r *Reporter) {
 	sem := make(chan struct{}, 8)
 	for i, alias := range aliases {
 		// Resolve ssh config aliases (Host gitlab -> HostName/Port).
-		host, port := alias, "22"
+		// Resolve ssh config aliases (Host gitlab -> HostName/Port). A port
+		// written in the remote's URL wins over the config's.
+		name, port := alias, ""
+		if h, p, err := net.SplitHostPort(alias); err == nil {
+			name, port = h, p
+		}
+		host := name
 		if e.ssh != "" {
-			if g := e.sshG(ctx, alias); g != nil {
-				host, port = first(g, "hostname"), first(g, "port")
+			if g := e.sshG(ctx, name); g != nil {
+				host = first(g, "hostname")
+				if port == "" {
+					port = first(g, "port")
+				}
 			}
+		}
+		if port == "" {
+			port = "22"
 		}
 		results[i] = result{alias: alias, addr: net.JoinHostPort(host, port)}
 		wg.Add(1)
@@ -273,7 +306,7 @@ func (e *sysEnv) checkGitRemotes(ctx context.Context, r *Reporter) {
 	for _, res := range results {
 		repos := e.gitHosts[res.alias]
 		where := res.addr
-		if res.alias != strings.Split(res.addr, ":")[0] {
+		if h, _, _ := net.SplitHostPort(res.addr); res.alias != h && res.alias != res.addr {
 			where = res.alias + " (" + res.addr + ")"
 		}
 		where += fmt.Sprintf(", used by %d %s", len(repos), plural(len(repos), "repository", "repositories"))

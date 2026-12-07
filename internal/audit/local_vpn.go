@@ -18,8 +18,7 @@ import (
 // ---------------------------------------------------------------------------
 
 const wgPSKTitle = "WireGuard peer without a preshared key (no post-quantum protection)"
-const wgPSKFix = "WireGuard's key exchange is Curve25519 only, so recorded traffic could be decrypted later by a quantum computer.\n" +
-	"A preshared key mixes in a symmetric secret that a quantum computer can't recover. Make one per peer and add it on both ends:\n" +
+const wgPSKFix = "Add a preshared key to each peer: it mixes in a secret a quantum computer can't recover. Make one per peer and use it on both ends:\n" +
 	"    wg genpsk\n" +
 	"    PresharedKey = <the output>   (in that peer's [Peer] section, on both sides)"
 
@@ -169,7 +168,7 @@ func checkIPsecProposals(r *Reporter, where, val string, ike bool) {
 			r.Pass("IPsec IKE proposals include ML-KEM: " + where)
 		} else {
 			r.Fix("No post-quantum key exchange (IPsec IKE)", where,
-				"Traffic recorded today could be decrypted later. strongSwan 6.0+ adds ML-KEM as an extra key exchange:\n"+
+				"Add ML-KEM as an extra key exchange (strongSwan 6.0+):\n"+
 					"    proposals = aes256gcm16-prfsha384-ecp384-ke1_mlkem1024")
 		}
 	}
@@ -226,7 +225,7 @@ func (e *sysEnv) checkIPsec(ctx context.Context, r *Reporter) int {
 				n++
 				if !ikeSet {
 					r.Fix("No post-quantum key exchange (IPsec IKE)", p+" (default proposals)",
-						"These connections use the default IKE proposals, which are classical. strongSwan 6.0+ adds ML-KEM:\n"+
+						"These connections use the default IKE proposals, which are classical. Add ML-KEM (strongSwan 6.0+):\n"+
 							"    proposals = aes256gcm16-prfsha384-ecp384-ke1_mlkem1024")
 				}
 			}
@@ -306,7 +305,7 @@ func (e *sysEnv) scanOpenVPN(r *Reporter, path, text string) {
 			}
 		case "secret":
 			r.Fix("OpenVPN static key mode (no forward secrecy)", where,
-				"Static key mode has no key exchange at all and is removed in OpenVPN 2.7. Move to TLS mode with certificates (and tls-crypt).")
+				"Move to TLS mode with certificates (and tls-crypt). Static key mode is removed in OpenVPN 2.7.")
 		case "cert":
 			addVPNCert(r, path, arg)
 		}

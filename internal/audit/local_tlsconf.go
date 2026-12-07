@@ -227,10 +227,9 @@ func reportTLSVersions(r *Reporter, where string, set map[string]bool, rec strin
 	}
 	switch {
 	case !set["1.3"]:
-		r.Fix("TLS 1.3 is not enabled", where, "NSA calls for TLS 1.3 with post-quantum key exchange:\n    "+rec)
+		r.Fix("TLS 1.3 is not enabled", where, "Enable it:\n    "+rec)
 	case set["1.2"]:
-		r.Plan("TLS 1.2 still enabled", where,
-			"TLS 1.2 has no post-quantum key exchange, so clients can fall back to classical crypto. Turn it off once clients allow:\n    "+rec)
+		r.Plan("TLS 1.2 still enabled", where, "Turn TLS 1.2 off once your clients no longer need it:\n    "+rec)
 	default:
 		r.Pass("TLS 1.3 only: " + where)
 	}
@@ -242,7 +241,7 @@ func reportGroups(r *Reporter, where, val, rec string) {
 		return
 	}
 	r.Fix("Post-quantum TLS key exchange turned off by an explicit group list", where+": "+strings.TrimSpace(val),
-		"A fixed group list replaces the TLS library's defaults, which include ML-KEM in current releases (OpenSSL 3.5+, Go 1.24+). Put the hybrids first:\n    "+rec)
+		"Put the post-quantum hybrids first (needs OpenSSL 3.5+ or Go 1.24+), or remove the line to use the library's defaults:\n    "+rec)
 }
 
 // scanTLSConf applies a source's rules to one file. It returns how many

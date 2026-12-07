@@ -127,20 +127,34 @@ func gpgKeyInfo(algo string, bits int, curve string) KeyInfo {
 // ---------------------------------------------------------------------------
 
 var (
-	opensslVer = regexp.MustCompile(`OpenSSL[ /](\d+)\.(\d+)\.(\d+)`)
-	curlTLS    = regexp.MustCompile(`(OpenSSL|LibreSSL|BoringSSL|GnuTLS|wolfSSL|mbedTLS|Schannel|SecureTransport|rustls|AWS-LC)[/ ]?(\S*)`)
-	javaProp   = regexp.MustCompile(`(?m)^\s*(java\.home|java\.version) = (.+)$`)
+	leadingDigits = regexp.MustCompile(`^\d+`)
+	opensslVer    = regexp.MustCompile(`OpenSSL[ /](\d+)\.(\d+)\.(\d+)`)
+	curlTLS       = regexp.MustCompile(`(OpenSSL|LibreSSL|BoringSSL|GnuTLS|wolfSSL|mbedTLS|Schannel|SecureTransport|rustls|AWS-LC)[/ ]?(\S*)`)
+	javaProp      = regexp.MustCompile(`(?m)^\s*(java\.home|java\.version) = (.+)$`)
 )
 
-// rateTLSLib grades a TLS library version string such as "OpenSSL 3.0.13".
-// It returns false when the library isn't one it knows how to grade.
-func rateTLSLib(r *Reporter, where, v string) bool {
+var libName = regexp.MustCompile(`(OpenSSL|LibreSSL|BoringSSL|AWS-LC)[ /]?(\d[\w.]*)?`)
+
+// shortLib trims a version banner ("OpenSSL 3.6.3 9 Jun 2026 (Library: ...)")
+// to the library and version ("OpenSSL 3.6.3").
+func shortLib(v string) string {
+	if m := libName.FindStringSubmatch(v); m != nil {
+		return strings.TrimSpace(m[1] + " " + m[2])
+	}
+	return v
+}
+
+// rateTLSLib grades the TLS library a program uses, from its version
+// string such as "OpenSSL 3.0.13". It returns false when the library isn't
+// one it knows how to grade.
+func rateTLSLib(r *Reporter, program, v string) bool {
+	where := program + " uses " + shortLib(v)
 	switch m := opensslVer.FindStringSubmatch(v); {
 	case strings.Contains(v, "LibreSSL"):
 		r.Review("TLS library without ML-KEM support (LibreSSL)", where,
 			"LibreSSL has no NIST post-quantum TLS groups. Programs linked against it can't use post-quantum key exchange; use OpenSSL 3.5+ builds where that matters.")
 	case strings.Contains(v, "BoringSSL"), strings.Contains(v, "AWS-LC"):
-		r.Pass(where + " supports ML-KEM")
+		r.Pass(where + ", which supports ML-KEM")
 	case m == nil:
 		return false
 	case atoi(m[1]) < 3:
@@ -150,7 +164,7 @@ func rateTLSLib(r *Reporter, where, v string) bool {
 		r.Review("OpenSSL does not support ML-KEM", where,
 			"Upgrade to OpenSSL 3.5 or newer for ML-KEM and hybrid TLS groups (X25519MLKEM768, SecP384r1MLKEM1024).")
 	default:
-		r.Pass(where + " supports ML-KEM")
+		r.Pass(where + ", which supports ML-KEM")
 	}
 	return true
 }
@@ -158,7 +172,7 @@ func rateTLSLib(r *Reporter, where, v string) bool {
 func (e *sysEnv) checkTLSLibs(ctx context.Context, r *Reporter) {
 	if e.openssl != "" {
 		v, _ := run(ctx, e.openssl, "version")
-		rateTLSLib(r, e.openssl+": "+v, v)
+		rateTLSLib(r, "The openssl command ("+e.openssl+")", v)
 	} else {
 		r.Note("No openssl command on PATH.")
 	}
@@ -168,14 +182,14 @@ func (e *sysEnv) checkTLSLibs(ctx context.Context, r *Reporter) {
 	for _, py := range []string{"python3", "python"} {
 		if p := lookPath(py); p != "" {
 			if v, err := run(ctx, p, "-c", "import ssl; print(ssl.OPENSSL_VERSION)"); err == nil {
-				rateTLSLib(r, p+" uses "+v, v)
+				rateTLSLib(r, "Python ("+p+")", v)
 			}
 			break
 		}
 	}
 	if p := lookPath("node"); p != "" {
 		if v, err := run(ctx, p, "-p", "process.versions.openssl"); err == nil && v != "" && v != "undefined" {
-			rateTLSLib(r, p+" uses OpenSSL "+v, "OpenSSL "+v)
+			rateTLSLib(r, "Node.js ("+p+")", "OpenSSL "+v)
 		}
 	}
 	if p := lookPath("curl"); p != "" {
@@ -183,7 +197,7 @@ func (e *sysEnv) checkTLSLibs(ctx context.Context, r *Reporter) {
 			first, _, _ := strings.Cut(out, "\n")
 			if m := curlTLS.FindStringSubmatch(first); m != nil {
 				lib := strings.TrimSpace(m[1] + " " + m[2])
-				if !rateTLSLib(r, p+" uses "+lib, strings.Replace(lib, "/", " ", 1)) {
+				if !rateTLSLib(r, "curl ("+p+")", strings.Replace(lib, "/", " ", 1)) {
 					r.Note(p + " uses " + lib + ", which this audit can't grade for ML-KEM.")
 				}
 			}
@@ -224,8 +238,8 @@ func (e *sysEnv) checkJava(ctx context.Context, r *Reporter) {
 	if ver == "" {
 		return
 	}
-	major := atoi(strings.Split(strings.TrimPrefix(ver, "1."), ".")[0])
-	where := java + ": Java " + ver
+	major := atoi(leadingDigits.FindString(strings.TrimPrefix(ver, "1.")))
+	where := "Java " + ver + " (" + java + ")"
 	if major < 24 {
 		r.Review("Java does not support ML-KEM", where,
 			"JDK 24 added ML-KEM and ML-DSA (JEPs 496 and 497). Upgrade to a current JDK; hybrid post-quantum TLS needs a recent release too.")
@@ -248,7 +262,7 @@ func (e *sysEnv) checkJava(ctx context.Context, r *Reporter) {
 			r.Fix("Java allows old TLS versions", f+": "+strings.Join(allowed, ", ")+" not in jdk.tls.disabledAlgorithms",
 				"Add them back to jdk.tls.disabledAlgorithms (current JDKs disable them by default):\n    jdk.tls.disabledAlgorithms=SSLv3, TLSv1, TLSv1.1, ...")
 		} else {
-			r.Pass("Java disables TLS 1.0/1.1: " + f)
+			r.Pass("Java turns off TLS 1.0 and 1.1 (" + f + ")")
 		}
 		break
 	}

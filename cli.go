@@ -23,6 +23,7 @@ const (
 	exitMustFix     = 1
 	exitUsage       = 2
 	exitUnreachable = 3
+	exitInterrupted = 130 // stopped with Ctrl+C, as shells report it
 )
 
 const scanUsage = `Usage: pqc-audit scan [flags] local
@@ -37,7 +38,8 @@ Runs an audit without the browser and prints a report.
           pop3://, ftp://, postgres:// and ldap:// use STARTTLS
 
 Exit status: 0 nothing to fix, 1 something must be fixed, 2 usage error,
-3 a target could not be reached (and nothing must be fixed).
+3 a target could not be reached (and nothing must be fixed), 130 stopped
+with Ctrl+C (the report is partial).
 
 Flags:
 `
@@ -175,6 +177,17 @@ func runScan(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		}
 	}
 
+	// Open the output file first, so a bad path fails before a long scan.
+	w := stdout
+	var outFile *os.File
+	if o.out != "" {
+		if outFile, err = os.Create(o.out); err != nil {
+			return usage(err.Error())
+		}
+		defer func() { _ = outFile.Close() }()
+		w = outFile
+	}
+
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	progress := func(string) {}
@@ -211,15 +224,6 @@ func runScan(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	for _, ev := range events {
 		rep.AddRun(ev)
 	}
-	w := stdout
-	if o.out != "" {
-		f, err := os.Create(o.out)
-		if err != nil {
-			return usage(err.Error())
-		}
-		defer func() { _ = f.Close() }()
-		w = f
-	}
 	color := o.out == "" && !o.noColor && os.Getenv("NO_COLOR") == ""
 	if f, ok := stdout.(*os.File); !ok || !isTerminal(f) {
 		color = false
@@ -232,10 +236,20 @@ func runScan(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		_, _ = fmt.Fprintln(stderr, "pqc-audit scan:", err)
 		return exitUsage
 	}
+	if outFile != nil {
+		if err := outFile.Close(); err != nil {
+			_, _ = fmt.Fprintln(stderr, "pqc-audit scan:", err)
+			return exitUsage
+		}
+	}
 	if o.out != "" {
 		_, _ = fmt.Fprintln(stderr, "Report written to "+o.out)
 	}
 
+	if ctx.Err() != nil {
+		_, _ = fmt.Fprintln(stderr, "Stopped before the audit finished; the report is partial.")
+		return exitInterrupted
+	}
 	if rep.Totals().Fix > 0 {
 		return exitMustFix
 	}

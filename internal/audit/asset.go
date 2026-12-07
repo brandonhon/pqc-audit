@@ -15,6 +15,7 @@ type Asset struct {
 	Size      int    `json:"size,omitempty"`      // key bits
 	Curve     string `json:"curve,omitempty"`     // P-256, P-384, ...
 	Use       string `json:"use,omitempty"`       // ssh, signing, host, package, firmware, tls, gpg, ...
+	SHA256    string `json:"sha256,omitempty"`    // fingerprint of an SSH key's wire blob
 
 	// certificate
 	Subject   string `json:"subject,omitempty"`
@@ -46,7 +47,7 @@ func (k KeyInfo) algName() string {
 }
 
 func keyAsset(k KeyInfo, location, use string) Asset {
-	return Asset{Kind: "key", Location: location, Algorithm: k.algName(), Size: k.Bits, Curve: k.Curve, Use: use}
+	return Asset{Kind: "key", Location: location, Algorithm: k.algName(), Size: k.Bits, Curve: k.Curve, Use: use, SHA256: k.FP}
 }
 
 func certAsset(c *x509.Certificate, location string) Asset {

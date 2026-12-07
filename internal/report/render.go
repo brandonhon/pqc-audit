@@ -9,6 +9,8 @@ import (
 	"pqc-audit/internal/audit"
 )
 
+var whoLabel = map[string]string{"ca": "the certificate authority", "publisher": "the package publisher", "vendor": "the hardware or firmware vendor", "others": "the server's admins"}
+
 var sevLabel = map[audit.Severity]string{audit.Fix: "Must fix", audit.Review: "Should review", audit.Plan: "Plan for later"}
 
 // fixParts splits fix text into prose and code: lines indented four spaces
@@ -45,6 +47,18 @@ type TextOptions struct {
 	Verbose bool // list passed checks and notes
 }
 
+// clean removes control characters (escape sequences included) from text
+// that came from scanned systems, such as certificate names and SSH banners,
+// so it can't rewrite the terminal. Tabs and new lines stay.
+func clean(s string) string {
+	return strings.Map(func(r rune) rune {
+		if r == '\n' || r == '\t' || (r >= 0x20 && r != 0x7f && (r < 0x80 || r >= 0xa0)) {
+			return r
+		}
+		return -1
+	}, s)
+}
+
 func Text(w io.Writer, rep *Report, o TextOptions) error {
 	c := func(code, s string) string {
 		if !o.Color {
@@ -57,7 +71,7 @@ func Text(w io.Writer, rep *Report, o TextOptions) error {
 	var b strings.Builder
 	for _, run := range rep.Runs {
 		fmt.Fprintln(&b, line)
-		fmt.Fprintf(&b, "%s  %s  %s\n", c("1", "Post-quantum audit"), run.TargetLabel(), rep.Generated.Local().Format("2006-01-02 15:04"))
+		fmt.Fprintf(&b, "%s  %s  %s\n", c("1", "Post-quantum audit"), clean(run.TargetLabel()), rep.Generated.Local().Format("2006-01-02 15:04"))
 		fmt.Fprintln(&b, line)
 		s := run.Summary
 		fmt.Fprintln(&b, c(color[audit.Fix], fmt.Sprintf("%3d  must fix", s.Fix)))
@@ -75,15 +89,21 @@ func Text(w io.Writer, rep *Report, o TextOptions) error {
 					fmt.Fprintf(&b, "\n%s\n", c(color[sev], strings.ToUpper(sevLabel[sev])))
 				}
 				n++
-				fmt.Fprintf(&b, "\n%s\n", c(color[sev], fmt.Sprintf("%2d. %s", n, f.Title)))
+				fmt.Fprintf(&b, "\n%s\n", c(color[sev], fmt.Sprintf("%2d. %s", n, clean(f.Title))))
+				if f.Why != "" {
+					fmt.Fprintf(&b, "    Why:   %s\n", f.Why)
+				}
+				if l := whoLabel[f.Who]; l != "" {
+					fmt.Fprintf(&b, "    Who:   %s\n", l)
+				}
 				for i, wh := range f.Where {
 					label := "           "
 					if i == 0 {
 						label = "    Where: "
 					}
-					fmt.Fprintf(&b, "%s%s\n", label, wh)
+					fmt.Fprintf(&b, "%s%s\n", label, clean(wh))
 				}
-				for i, l := range strings.Split(f.Fix, "\n") {
+				for i, l := range strings.Split(clean(f.Fix), "\n") {
 					label := "           "
 					if i == 0 {
 						label = "    Fix:   "
@@ -96,12 +116,12 @@ func Text(w io.Writer, rep *Report, o TextOptions) error {
 			if len(run.Passes) > 0 {
 				fmt.Fprintf(&b, "\n%s\n", c("1;32", "PASSED"))
 				for _, p := range run.Passes {
-					fmt.Fprintf(&b, "    %s\n", c("32", p.Text))
+					fmt.Fprintf(&b, "    %s\n", c("32", clean(p.Text)))
 				}
 			}
 			for _, ch := range run.Checks {
 				for _, n := range ch.Notes {
-					fmt.Fprintf(&b, "%s\n", c("2", "  note ("+ch.Title+"): "+n))
+					fmt.Fprintf(&b, "%s\n", c("2", "  note ("+ch.Title+"): "+clean(n)))
 				}
 			}
 		} else if len(run.Passes) > 0 {
@@ -128,6 +148,7 @@ func Text(w io.Writer, rep *Report, o TextOptions) error {
 // ---------------------------------------------------------------------------
 
 func mdEscape(s string) string {
+	s = clean(s)
 	return strings.NewReplacer("|", `\|`, "<", "&lt;", ">", "&gt;").Replace(s)
 }
 
@@ -159,9 +180,16 @@ func Markdown(w io.Writer, rep *Report) error {
 					fmt.Fprintf(&b, "\n### %s\n", sevLabel[sev])
 					first = false
 				}
-				fmt.Fprintf(&b, "\n#### %s\n\nWhere:\n\n", mdEscape(f.Title))
+				fmt.Fprintf(&b, "\n#### %s\n\n", mdEscape(f.Title))
+				if f.Why != "" {
+					fmt.Fprintf(&b, "%s\n\n", mdEscape(f.Why))
+				}
+				if l := whoLabel[f.Who]; l != "" {
+					fmt.Fprintf(&b, "Who can fix it: %s\n\n", l)
+				}
+				fmt.Fprintf(&b, "Where:\n\n")
 				for _, wh := range f.Where {
-					fmt.Fprintf(&b, "- `%s`\n", strings.ReplaceAll(wh, "`", "'"))
+					fmt.Fprintf(&b, "- `%s`\n", strings.ReplaceAll(clean(wh), "`", "'"))
 				}
 				fmt.Fprintf(&b, "\nHow to fix:\n\n")
 				for _, p := range fixParts(f.Fix) {

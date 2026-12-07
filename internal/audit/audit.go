@@ -34,6 +34,8 @@ type Event struct {
 	Title   string      `json:"title,omitempty"`
 	Where   string      `json:"where,omitempty"`
 	Fix     string      `json:"fix,omitempty"`
+	Why     string      `json:"why,omitempty"` // one line on why it matters (type=finding)
+	Who     string      `json:"who,omitempty"` // who can fix it: you, ca, publisher, vendor, others
 	Text    string      `json:"text,omitempty"`
 	Target  string      `json:"target,omitempty"`
 	Checks  []CheckInfo `json:"checks,omitempty"`
@@ -78,7 +80,8 @@ func (r *Reporter) finding(sev Severity, title, where, fix string) {
 	}
 	r.seen[k] = true
 	r.groups[string(sev)+"|"+title] = sev
-	r.emit(Event{Type: "finding", Check: r.check, Sev: sev, Title: title, Where: where, Fix: fix})
+	why, who := explain(title)
+	r.emit(Event{Type: "finding", Check: r.check, Sev: sev, Title: title, Where: where, Fix: fix, Why: why, Who: who})
 }
 
 func (r *Reporter) Fix(title, where, fix string)    { r.finding(Fix, title, where, fix) }
@@ -107,7 +110,7 @@ func (r *Reporter) Pass(text string) {
 // Asset records a piece of cryptography that was found, whatever its
 // rating, for the inventory (CBOM) export. The UI doesn't show assets.
 func (r *Reporter) Asset(a Asset) {
-	k := "asset|" + a.Kind + "|" + a.Location + "|" + a.Algorithm + "|" + a.Subject
+	k := "asset|" + a.Kind + "|" + a.Location + "|" + a.Algorithm + "|" + a.Subject + "|" + a.SHA256
 	if r.seen[k] {
 		return
 	}
@@ -158,6 +161,9 @@ func Run(ctx context.Context, kind, target string, checks []Check, emit func(Eve
 			s.Plan++
 		}
 	}
-	emit(Event{Type: "done", Summary: &s})
+	// A cancelled audit sends no "done": readers then know it is incomplete.
+	if ctx.Err() == nil {
+		emit(Event{Type: "done", Summary: &s})
+	}
 	return s
 }

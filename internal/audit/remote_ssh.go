@@ -72,7 +72,7 @@ func readKexInit(ctx context.Context, addr string) (*kexInit, error) {
 func parseKexInit(br *bufio.Reader) (*kexInit, error) {
 	k := &kexInit{}
 	for i := 0; ; i++ {
-		line, err := br.ReadString('\n')
+		line, err := readLine(br)
 		if err != nil {
 			return nil, errors.New("no SSH banner (is this an SSH server?)")
 		}
@@ -159,7 +159,7 @@ func SSHChecks(target string) ([]Check, string, error) {
 			f(ctx, r)
 		}
 	}
-	onServer := "On that server, set this in sshd_config and reload sshd:"
+	onServer := "On that server, set this in sshd_config, then reload sshd:"
 	scope := algScope{who: "remote server", where: where, howTo: onServer}
 
 	return []Check{
@@ -194,6 +194,9 @@ func SSHChecks(target string) ([]Check, string, error) {
 			// One probe per key: RSA is offered under several signature names.
 			fetched := map[string]bool{}
 			for _, alg := range ki.hostKey {
+				if strings.Contains(alg, "-cert-v01@") {
+					continue // a certificate wraps one of the plain keys, which are rated
+				}
 				fam := alg
 				if strings.HasPrefix(alg, "rsa-sha2-") || alg == "ssh-rsa" {
 					fam = "rsa"
@@ -206,12 +209,12 @@ func SSHChecks(target string) ([]Check, string, error) {
 				kw := where + " host key"
 				if k.Family == "RSA" {
 					pk, err := hostKeyFor(ctx, addr, alg)
-					if err != nil {
+					ck, ok := pk.(ssh.CryptoPublicKey)
+					if err != nil || !ok {
+						r.Note("Could not fetch the RSA host key to check its size.")
 						continue
 					}
-					if ck, ok := pk.(ssh.CryptoPublicKey); ok {
-						k = CryptoKeyInfo(ck.CryptoPublicKey())
-					}
+					k = CryptoKeyInfo(ck.CryptoPublicKey())
 				}
 				kw += " (" + k.String() + ")"
 				r.Asset(keyAsset(k, where, "ssh-host"))

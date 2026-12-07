@@ -96,11 +96,10 @@ func (e *sysEnv) checkPackageKeys(ctx context.Context, r *Reporter) {
 			switch pk.k.Rate() {
 			case Fix:
 				r.Review("Package signing keys below the CNSA 1.0 floor", where,
-					"These keys belong to the publishers of your package repositories, so you can't replace them yourself.\n"+
-						"Remove repositories you no longer use; for the rest, check whether the publisher offers a stronger key.")
+					"Remove repositories you no longer use. For the rest, check whether the publisher offers a stronger key.")
 			case Plan:
 				r.Plan("Package signing keys that are not quantum-safe", where,
-					"Normal today: package managers don't support post-quantum signatures yet. Watch for publishers moving to ML-DSA or SLH-DSA keys.")
+					"Nothing to do yet: package managers can't use post-quantum signatures. Watch for publishers moving to ML-DSA or SLH-DSA keys.")
 			case Pass:
 				r.Pass(where + " is post-quantum")
 			}

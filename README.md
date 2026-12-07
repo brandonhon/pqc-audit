@@ -23,7 +23,13 @@ In the page you can:
 - download the results as Markdown, JSON, or a CycloneDX 1.6 CBOM
   (cryptography bill of materials);
 - compare with the last audit of the same targets: new problems are marked,
-  and fixed ones are listed.
+  and fixed ones are listed;
+- after scanning several sites or servers, switch to **By site** for a grid
+  of each target against the key requirements, worst first;
+- see for each finding why it matters and who can fix it (you, the
+  certificate authority, a package publisher, a vendor, or another server's
+  admins), and filter the list by text;
+- switch between the dark theme (the default) and a light one.
 
 Over SSH on a headless server, use `-no-browser` and forward the port:
 `ssh -L 7720:127.0.0.1:7720 server`, then open the private link it prints.
@@ -59,6 +65,9 @@ pqc-audit scan -f hosts.txt -format cbom -o inventory.cdx.json tls
 
 Exit status: `0` nothing must be fixed, `1` something must be fixed, `2` usage
 error, `3` a target could not be reached (and nothing must be fixed).
+
+Icons for the app and a website (app icon, favicon, logos, severity icons)
+are in `assets/icons/`; see its README.
 
 `make help` lists the build, test and cross-compile targets. CI
 (`.github/workflows/ci.yml`) runs the tests on Linux, macOS and Windows,

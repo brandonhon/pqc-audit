@@ -1,0 +1,34 @@
+<svg xmlns="http://www.w3.org/2000/svg">
+  <!-- Shapes use currentColor. The mark on top of each has no paint of its own:
+       it inherits fill/stroke from the icon element, which the app sets per theme. -->
+  <symbol id="mark" viewBox="0 0 24 24">
+    <g fill="currentColor"><circle cx="5" cy="5" r="2.2"/><circle cx="12" cy="5" r="2.2"/><circle cx="19" cy="5" r="2.2"/><circle cx="5" cy="12" r="2.2"/><circle cx="19" cy="12" r="2.2"/><circle cx="5" cy="19" r="2.2"/><circle cx="12" cy="19" r="2.2"/><circle cx="19" cy="19" r="2.2"/></g>
+    <circle cx="12" cy="12" r="2.6"/>
+  </symbol>
+  <symbol id="fix" viewBox="0 0 16 16">
+    <path d="M8 1.2 15.2 14.2H.8z" fill="currentColor" stroke="currentColor" stroke-width="1" stroke-linejoin="round"/>
+    <path d="M8 5.6v4M8 12v.1" fill="none" stroke-width="1.7" stroke-linecap="round"/>
+  </symbol>
+  <symbol id="review" viewBox="0 0 16 16">
+    <path d="M8 .8 15.2 8 8 15.2.8 8z" fill="currentColor" stroke="currentColor" stroke-width="1" stroke-linejoin="round"/>
+    <circle cx="8" cy="8" r="1.6" stroke="none"/>
+  </symbol>
+  <symbol id="plan" viewBox="0 0 16 16">
+    <circle cx="8" cy="8" r="7.2" fill="currentColor"/>
+    <path d="M8 4.3V8l2.6 1.6" fill="none" stroke-width="1.6" stroke-linecap="round"/>
+  </symbol>
+  <symbol id="pass" viewBox="0 0 16 16">
+    <circle cx="8" cy="8" r="7.2" fill="currentColor"/>
+    <path d="m4.9 8.2 2.1 2.1 4.1-4.4" fill="none" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
+  </symbol>
+  <symbol id="moon" viewBox="0 0 16 16">
+    <path d="M13.5 10.2A6 6 0 0 1 5.8 2.5a6 6 0 1 0 7.7 7.7z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/>
+  </symbol>
+  <symbol id="sun" viewBox="0 0 16 16">
+    <circle cx="8" cy="8" r="3" fill="none" stroke="currentColor" stroke-width="1.5"/>
+    <path d="M8 1v1.8M8 13.2V15M1 8h1.8M13.2 8H15M3 3l1.3 1.3M11.7 11.7 13 13M3 13l1.3-1.3M11.7 4.3 13 3" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
+  </symbol>
+  <symbol id="chevron" viewBox="0 0 16 16">
+    <path d="m6 3 5 5-5 5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+  </symbol>
+</svg>

@@ -2,6 +2,7 @@ package audit
 
 import (
 	"context"
+	"crypto"
 	"crypto/sha256"
 	"crypto/x509"
 	"encoding/base64"
@@ -99,7 +100,7 @@ func privatePublic(block *pem.Block) any {
 	if err != nil {
 		return nil
 	}
-	if s, ok := key.(interface{ Public() any }); ok {
+	if s, ok := key.(crypto.Signer); ok {
 		return s.Public()
 	}
 	return nil

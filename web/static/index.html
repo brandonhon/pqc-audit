@@ -1,26 +1,28 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-theme="dark">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="color-scheme" content="light dark">
 <title>PQC Audit</title>
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
+<script src="theme.js"></script>
 <link rel="stylesheet" href="app.css">
 <script src="app.js" defer></script>
 </head>
 <body>
 <header class="bar">
-  <a class="brand" href="./">
-    <svg viewBox="0 0 24 24" aria-hidden="true" class="mark">
-      <circle cx="5" cy="5" r="2.2"/><circle cx="12" cy="5" r="2.2"/><circle cx="19" cy="5" r="2.2"/>
-      <circle cx="5" cy="12" r="2.2"/><circle cx="12" cy="12" r="2.2" class="hot"/><circle cx="19" cy="12" r="2.2"/>
-      <circle cx="5" cy="19" r="2.2"/><circle cx="12" cy="19" r="2.2"/><circle cx="19" cy="19" r="2.2"/>
-    </svg>
-    PQC Audit
-  </a>
+  <a class="brand" href="./"><svg class="ico mark" aria-hidden="true"><use href="icons.svg#mark"/></svg>PQC Audit</a>
+  <div class="modes" role="radiogroup" aria-label="What to audit">
+    <button type="button" role="radio" data-kind="local" aria-checked="true">This computer</button>
+    <button type="button" role="radio" data-kind="ssh" aria-checked="false">SSH servers</button>
+    <button type="button" role="radio" data-kind="tls" aria-checked="false">Websites</button>
+  </div>
   <div class="bar-end">
     <div class="host" id="host" aria-live="polite"></div>
+    <div class="theme" role="group" aria-label="Color theme">
+      <button type="button" data-set-theme="dark" aria-pressed="true"><svg class="ico" aria-hidden="true"><use href="icons.svg#moon"/></svg>Dark</button>
+      <button type="button" data-set-theme="light" aria-pressed="false"><svg class="ico" aria-hidden="true"><use href="icons.svg#sun"/></svg>Light</button>
+    </div>
     <button type="button" class="quit" id="quit" title="Stop PQC Audit on this computer">Quit</button>
   </div>
 </header>
@@ -36,13 +38,8 @@
         This audit checks SSH, TLS, certificates and signing keys against that guidance and tells you exactly what to change.</p>
 
       <form id="scan-form" class="scan" novalidate>
-        <div class="modes" role="radiogroup" aria-label="What to audit">
-          <button type="button" role="radio" data-kind="local" aria-checked="true">This computer</button>
-          <button type="button" role="radio" data-kind="ssh" aria-checked="false">SSH server</button>
-          <button type="button" role="radio" data-kind="tls" aria-checked="false">Website</button>
-        </div>
+        <label for="target" class="target-label" id="target-label" hidden>Addresses</label>
         <div class="target-row">
-          <label for="target" class="sr-only" id="target-label">Addresses</label>
           <textarea id="target" name="target" rows="1" autocomplete="off" autocapitalize="off" spellcheck="false" hidden></textarea>
           <button type="submit" class="run" id="run">Run audit</button>
         </div>
@@ -62,36 +59,52 @@
     <figure class="board">
       <svg id="lattice" role="img" aria-labelledby="lattice-desc"></svg>
       <figcaption>
-        <p class="sr-only" id="lattice-desc">Each dot is one result, colored by severity.</p>
+        <p class="sr-only" id="lattice-desc">Each dot is one issue or one passed check, colored by severity.</p>
         <div class="tally" id="tally" role="group" aria-label="Filter results by severity"></div>
       </figcaption>
     </figure>
   </section>
 
   <section class="results" id="results">
-    <div class="findings" id="findings">
-      <div class="empty" id="empty">
-        <h2>How results are sorted</h2>
-        <dl class="legend">
-          <div class="sev-fix"><dt>Must fix</dt><dd>Below the CNSA 1.0 floor, or no post-quantum key exchange. Traffic recorded today could be decrypted later.</dd></div>
-          <div class="sev-review"><dt>Should review</dt><dd>Probably fine, but needs a look: post-quantum is on but not preferred, or a file could not be read.</dd></div>
-          <div class="sev-plan"><dt>Plan for later</dt><dd>Fine today, but quantum-vulnerable. Put it on your migration list.</dd></div>
-          <div class="sev-pass"><dt>Passed</dt><dd>Meets the guidance.</dd></div>
-        </dl>
+    <div class="toolbar" id="toolbar" hidden>
+      <div class="view" id="view-toggle" role="group" aria-label="View" hidden>
+        <button type="button" data-view="issue" aria-pressed="true">By issue</button>
+        <button type="button" data-view="site" aria-pressed="false">By site</button>
       </div>
+      <label class="filter">
+        <span class="sr-only">Filter results</span>
+        <input type="search" id="filter" placeholder="Filter by path, host or issue">
+      </label>
       <div class="export" id="export" hidden>
-        <span>Download the report:</span>
+        <span>Download</span>
         <button type="button" data-format="markdown">Markdown</button>
         <button type="button" data-format="json">JSON</button>
         <button type="button" data-format="cbom" title="CycloneDX 1.6 cryptography bill of materials">CBOM</button>
       </div>
-      <div id="groups"></div>
     </div>
-    <aside class="checks" id="checks-panel" hidden>
-      <h2 id="checks-title">Checks</h2>
-      <ol id="checks"></ol>
-      <p class="elapsed" id="elapsed"></p>
-    </aside>
+
+    <div class="results-body">
+      <div class="findings" id="findings">
+        <div class="empty" id="empty">
+          <h2>How results are sorted</h2>
+          <dl class="legend">
+            <div class="sev-fix"><dt><svg class="ico" aria-hidden="true"><use href="icons.svg#fix"/></svg>Must fix</dt><dd>Below the CNSA 1.0 floor, or no post-quantum key exchange. Traffic recorded today could be decrypted later.</dd></div>
+            <div class="sev-review"><dt><svg class="ico" aria-hidden="true"><use href="icons.svg#review"/></svg>Should review</dt><dd>Probably fine, but needs a look: post-quantum is on but not preferred, or a file could not be read.</dd></div>
+            <div class="sev-plan"><dt><svg class="ico" aria-hidden="true"><use href="icons.svg#plan"/></svg>Plan for later</dt><dd>Fine today, but quantum-vulnerable. Put it on your migration list.</dd></div>
+            <div class="sev-pass"><dt><svg class="ico" aria-hidden="true"><use href="icons.svg#pass"/></svg>Passed</dt><dd>Meets the guidance.</dd></div>
+          </dl>
+        </div>
+        <div class="coverage" id="coverage" role="note" hidden></div>
+        <div id="groups"></div>
+        <div id="site-view" hidden></div>
+      </div>
+      <aside class="checks" id="checks-panel" hidden>
+        <h2 id="checks-title">Checks</h2>
+        <ol id="checks"></ol>
+        <p class="elapsed" id="elapsed"></p>
+        <button type="button" class="linkish" id="compare-sites" hidden>Compare sites side by side</button>
+      </aside>
+    </div>
   </section>
 </main>
 

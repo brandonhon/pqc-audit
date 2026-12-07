@@ -9,9 +9,10 @@ import (
 
 const (
 	weakCertTitle = "Weak TLS certificate key (RSA under 3072 or ECDSA P-256)"
-	weakCertFix   = "Reissue the certificate with an ECDSA P-384 key (or RSA 3072+). For example:\n" +
+	weakCertFix   = "Reissue the certificate with an ECDSA P-384 key (or RSA 3072 or more). With OpenSSL, make a new key and request:\n" +
 		"    openssl req -new -newkey ec -pkeyopt ec_paramgen_curve:P-384 -nodes -keyout server.key -out server.csr\n" +
-		"    certbot: --key-type ecdsa --elliptic-curve secp384r1"
+		"With certbot, add these options:\n" +
+		"    --key-type ecdsa --elliptic-curve secp384r1"
 	planCertTitle = "TLS certificates that are fine today but not quantum-safe"
 	planCertFix   = "Public CAs do not issue post-quantum certificates yet. CNSA 2.0 calls for ML-DSA-87 once they do.\n" +
 		"Keep these on your migration list and make sure your PKI can issue ML-DSA certificates."

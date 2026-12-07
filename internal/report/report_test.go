@@ -141,3 +141,15 @@ func TestUnreachable(t *testing.T) {
 		t.Error("want unreachable")
 	}
 }
+
+func TestTextStripsControlCharacters(t *testing.T) {
+	rep := New("test", "host")
+	rep.AddRun([]audit.Event{{Type: "start", Kind: "tls", Target: "evil\x1b]0;pwned\x07.example"},
+		{Type: "finding", Sev: audit.Fix, Title: "T", Where: "CN=\x1b[2Jx", Fix: "f"},
+		{Type: "done", Summary: &audit.Summary{Fix: 1}}})
+	var b bytes.Buffer
+	_ = Text(&b, rep, TextOptions{})
+	if strings.ContainsAny(b.String(), "\x1b\x07") {
+		t.Errorf("control characters reached the terminal: %q", b.String())
+	}
+}

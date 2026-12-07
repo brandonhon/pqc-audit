@@ -54,7 +54,7 @@ func (e *sysEnv) checkAgeIdentities(r *Reporter) int {
 				case "AGE-SECRET-KEY-1":
 					r.Asset(Asset{Kind: "key", Location: f, Algorithm: "X25519", Use: "age"})
 					r.Plan("age keys that are not quantum-safe (X25519)", f,
-						"Anything encrypted to these keys can be decrypted later by a quantum computer. age 1.3+ makes post-quantum keys:\n"+
+						"Make a post-quantum key (age 1.3+):\n"+
 							"    age-keygen -pq -o key.txt\n"+
 							"Then re-encrypt your files to the new age1pq1... recipient (for SOPS: update .sops.yaml and run sops updatekeys).")
 				default:
@@ -91,7 +91,7 @@ func (e *sysEnv) checkSOPSConfigs(r *Reporter) int {
 			switch {
 			case classical > 0:
 				r.Review("SOPS secrets encrypted to classical age keys", fmt.Sprintf("%s (%d of %d age recipients)", f, classical, classical+pq),
-					"Encrypted files in git can be copied today and decrypted once a quantum computer exists. Move to post-quantum recipients:\n"+
+					"Make a post-quantum key (age 1.3+):\n"+
 						"    age-keygen -pq -o key.txt\n"+
 						"Replace the age1... recipients with age1pq1... ones in .sops.yaml, then re-encrypt:\n"+
 						"    sops updatekeys <file>")

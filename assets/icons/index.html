@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>PQC Audit icons</title>
+<style>
+  body { margin: 0; font: 15px/1.5 system-ui, sans-serif; color: #1C2430; background: #EEF1F4; }
+  h1 { font-size: 22px; margin: 0 0 4px; }
+  p { margin: 0 0 24px; color: #5B6676; }
+  .row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .pane { padding: 32px 40px; display: grid; gap: 28px; align-content: start; }
+  .dark { background: #151B26; color: #E6EAF0; }
+  .dark p { color: #9AA5B5; }
+  figure { margin: 0; display: grid; gap: 8px; justify-items: start; }
+  figcaption { font: 12px ui-monospace, Menlo, monospace; color: inherit; opacity: .75; }
+  .icons { display: flex; gap: 20px; align-items: end; flex-wrap: wrap; }
+  .sev { display: flex; gap: 14px; align-items: center; }
+  .sev img { width: 20px; height: 20px; }
+  .inline-mark { color: #3D4FD6; } .dark .inline-mark { color: #8794FF; }
+</style>
+</head>
+<body>
+<div class="row">
+<section class="pane">
+  <div><h1>On light</h1><p>Files in assets/icons/. Logos are paths, so no font is needed.</p></div>
+  <figure><img src="logo.svg" height="48" alt="PQC Audit"><figcaption>logo.svg</figcaption></figure>
+  <figure><img src="logo-stacked.svg" height="150" alt="PQC Audit"><figcaption>logo-stacked.svg</figcaption></figure>
+  <div class="icons">
+    <figure><img src="app-icon-light.svg" width="128" alt=""><figcaption>app-icon-light.svg</figcaption></figure>
+    <figure><img src="app-icon.svg" width="64" alt=""><figcaption>app-icon.svg</figcaption></figure>
+    <figure><img src="favicon.svg" width="32" alt=""><figcaption>favicon.svg</figcaption></figure>
+    <figure><img src="favicon.svg" width="16" alt=""><figcaption>16 px</figcaption></figure>
+  </div>
+  <figure><span class="sev"><img src="severity-fix.svg" alt="Must fix"><img src="severity-review.svg" alt="Should review"><img src="severity-plan.svg" alt="Plan for later"><img src="severity-pass.svg" alt="Passed"></span><figcaption>severity-*.svg</figcaption></figure>
+</section>
+<section class="pane dark">
+  <div><h1>On dark</h1><p>The app's default theme.</p></div>
+  <figure><img src="logo-on-dark.svg" height="48" alt="PQC Audit"><figcaption>logo-on-dark.svg</figcaption></figure>
+  <figure><img src="logo-stacked-on-dark.svg" height="150" alt="PQC Audit"><figcaption>logo-stacked-on-dark.svg</figcaption></figure>
+  <div class="icons">
+    <figure><img src="app-icon.svg" width="128" alt=""><figcaption>app-icon.svg</figcaption></figure>
+    <figure><img src="app-icon-light.svg" width="64" alt=""><figcaption>app-icon-light.svg</figcaption></figure>
+    <figure><img src="favicon.svg" width="32" alt=""><figcaption>favicon.svg</figcaption></figure>
+    <figure><img src="favicon.svg" width="16" alt=""><figcaption>16 px</figcaption></figure>
+  </div>
+  <figure><span class="sev"><img src="severity-fix-on-dark.svg" alt="Must fix"><img src="severity-review-on-dark.svg" alt="Should review"><img src="severity-plan-on-dark.svg" alt="Plan for later"><img src="severity-pass-on-dark.svg" alt="Passed"></span><figcaption>severity-*-on-dark.svg</figcaption></figure>
+</section>
+</div>
+</body>
+</html>

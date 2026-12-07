@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"os/user"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -47,7 +48,12 @@ func readSSHConf(path, base string, depth int) ([]cfgLine, error) {
 		v = strings.Trim(strings.TrimSpace(strings.TrimLeft(v, " \t=")), `"`)
 		if k == "include" && depth < 5 {
 			for _, pat := range strings.Fields(v) {
-				if !filepath.IsAbs(pat) && !strings.HasPrefix(pat, "~") {
+				switch {
+				case strings.HasPrefix(pat, "~/"):
+					if home, err := os.UserHomeDir(); err == nil {
+						pat = filepath.Join(sshHome(base, home), pat[2:])
+					}
+				case !filepath.IsAbs(pat):
 					pat = filepath.Join(base, pat)
 				}
 				matches, _ := filepath.Glob(pat)
@@ -61,6 +67,15 @@ func readSSHConf(path, base string, depth int) ([]cfgLine, error) {
 		out = append(out, cfgLine{file: path, line: n, key: k, val: v})
 	}
 	return out, sc.Err()
+}
+
+// sshHome is the home folder "~" means in a config read from base: for a
+// user's ~/.ssh/config it is that user's home, otherwise the current user's.
+func sshHome(base, fallback string) string {
+	if filepath.Base(base) == ".ssh" {
+		return filepath.Dir(base)
+	}
+	return fallback
 }
 
 // whereSet lists where a keyword is set: "file line N (Keyword)".
@@ -137,7 +152,7 @@ func (e *sysEnv) newKeyCmd(file string) string {
 }
 
 // keyFixText gives the title and fix for a key below the CNSA 1.0 floor.
-func (e *sysEnv) keyFixText(ctx string) (string, string) {
+func (e *sysEnv) keyFixText(ctx string, k KeyInfo) (string, string) {
 	switch ctx {
 	case "authkeys":
 		return "Weak key allowed to log in (authorized_keys)",
@@ -147,14 +162,23 @@ func (e *sysEnv) keyFixText(ctx string) (string, string) {
 		if runtime.GOOS == "windows" {
 			reload = "Restart-Service sshd"
 		}
+		ed := filepath.Join(e.sshConfDir, "ssh_host_ed25519_key")
+		rsaKey := filepath.Join(e.sshConfDir, "ssh_host_rsa_key")
+		switch k.Family {
+		case "RSA":
+			return "Weak SSH server host key",
+				"Replace it with a 4096-bit key. Clients will see a host key change warning, so tell users first:\n" +
+					"    ssh-keygen -t rsa -b 4096 -N '' -f " + rsaKey + "\n" +
+					"Then run:\n    " + reload
+		case "DSA":
+			return "Weak SSH server host key",
+				"Delete its HostKey line from sshd_config and the key files, then run:\n    " + reload
+		}
 		return "Weak SSH server host key",
-			"If it is an ECDSA P-256 key, stop offering it by listing only the good keys in sshd_config:\n" +
-				"    HostKey " + filepath.Join(e.sshConfDir, "ssh_host_ed25519_key") + "\n" +
-				"    HostKey " + filepath.Join(e.sshConfDir, "ssh_host_rsa_key") + "\n" +
-				"If it is RSA under 3072 bits, replace it. Clients will see a host key change warning, so tell users first:\n" +
-				"    ssh-keygen -t rsa -b 4096 -N '' -f " + filepath.Join(e.sshConfDir, "ssh_host_rsa_key") + "\n" +
-				"Then reload sshd:\n" +
-				"    " + reload
+			"Stop offering it: in sshd_config, list only the stronger host keys:\n" +
+				"    HostKey " + ed + "\n" +
+				"    HostKey " + rsaKey + "\n" +
+				"Then run:\n    " + reload
 	case "signing":
 		return "Weak git commit signing key",
 			"Make a new signing key and point git at it:\n    " + e.newKeyCmd("~/.ssh/git_signing") + "\n" +
@@ -173,7 +197,7 @@ func (e *sysEnv) reportKey(r *Reporter, ctx, where string, k KeyInfo) {
 	r.Asset(keyAsset(k, where, map[string]string{"user": "ssh", "authkeys": "ssh-login", "host": "ssh-host", "signing": "git-signing", "ca": "ssh-ca"}[ctx]))
 	switch k.Rate() {
 	case Fix:
-		title, fix := e.keyFixText(ctx)
+		title, fix := e.keyFixText(ctx, k)
 		r.Fix(title, where, fix)
 	case Plan:
 		r.Plan(planKeysTitle, where, e.planKeysFix())
@@ -258,8 +282,8 @@ func (e *sysEnv) checkSSHServer(ctx context.Context, r *Reporter) {
 	if runtime.GOOS == "windows" {
 		reload = "Restart-Service sshd"
 	}
-	s := algScope{who: "SSH server", ordered: true, recKex: e.recKex,
-		howTo: "Set this in " + cfgPath + " (or the file shown), then run: " + reload}
+	s := algScope{who: "SSH server", ordered: true, recKex: e.recKex, after: reload,
+		howTo: "Set this in " + cfgPath + " (replacing the line shown, if any):"}
 
 	var cfg map[string][]string
 	if e.admin && e.sshd != "" {
@@ -287,8 +311,13 @@ func (e *sysEnv) checkSSHServer(ctx context.Context, r *Reporter) {
 		if v == "" {
 			return "", false, false
 		}
-		if !effective && strings.ContainsAny(v[:1], "+-^") {
-			return v[1:], true, true
+		if !effective {
+			switch v[0] {
+			case '-':
+				return "", false, false // removes from the defaults; nothing it names is allowed
+			case '+', '^':
+				return v[1:], true, true // adds to the defaults: check what it adds
+			}
 		}
 		return v, false, true
 	}
@@ -297,10 +326,12 @@ func (e *sysEnv) checkSSHServer(ctx context.Context, r *Reporter) {
 		sc := s
 		sc.where, sc.partial = whereSet(lines, "KexAlgorithms"), partial
 		checkKex(r, sc, v)
-	} else if e.sshd != "" {
+	} else if e.sshd != "" && (effective || ferr == nil) {
+		// Only when the config was actually read: an unreadable file says
+		// nothing about what sshd uses.
 		out, _ := run(ctx, e.sshd, "-V")
-		if _, n := opensshVersion(out); n >= 900 {
-			r.Pass("SSH server KexAlgorithms not set: OpenSSH defaults are post-quantum")
+		if _, n := opensshVersion(out); n >= 900 && !strings.Contains(first(cfg, "kexalgorithms"), "mlkem") {
+			r.Pass("SSH server key exchange uses the OpenSSH defaults, which are post-quantum")
 		}
 	}
 
@@ -377,7 +408,10 @@ func (e *sysEnv) checkMatchBlocks(r *Reporter, s algScope, lines []cfgLine) {
 			continue
 		}
 		where := fmt.Sprintf("%s line %d (in Match %s)", l.file, l.line, match)
-		val := strings.TrimLeft(l.val, "+-^")
+		if strings.HasPrefix(l.val, "-") {
+			continue // removes algorithms; nothing it names is allowed
+		}
+		val := strings.TrimLeft(l.val, "+^")
 		partial := val != l.val
 		switch l.key {
 		case "pubkeyacceptedalgorithms", "pubkeyacceptedkeytypes", "hostbasedacceptedalgorithms", "casignaturealgorithms":
@@ -399,9 +433,9 @@ func (e *sysEnv) sshG(ctx context.Context, host string) map[string][]string {
 	var out string
 	var err error
 	if e.admin && runtime.GOOS != "windows" && os.Getenv("SUDO_USER") != "" {
-		out, err = run(ctx, "sudo", "-n", "-u", e.user, e.ssh, "-G", host)
+		out, err = run(ctx, "sudo", "-n", "-u", e.user, e.ssh, "-G", "--", host)
 	} else {
-		out, err = run(ctx, e.ssh, "-G", host)
+		out, err = run(ctx, e.ssh, "-G", "--", host)
 	}
 	if err != nil {
 		return nil
@@ -425,7 +459,7 @@ func (e *sysEnv) checkSSHClient(ctx context.Context, r *Reporter) {
 		return
 	}
 	s := algScope{who: "SSH client", ordered: true, recKex: e.recKex,
-		howTo: "Set this in " + userCfg + " (or the file shown), or delete the line to use the defaults:"}
+		howTo: "Set this in " + userCfg + " (replacing the line shown, if any):"}
 	at := func(k string) algScope { c := s; c.where = whereSet(lines, k); return c }
 	checkKex(r, at("KexAlgorithms"), first(def, "kexalgorithms"))
 	checkSigAlgs(r, at("HostKeyAlgorithms"), "HostKeyAlgorithms", first(def, "hostkeyalgorithms"))
@@ -558,7 +592,14 @@ func (e *sysEnv) checkSSHKeys(ctx context.Context, r *Reporter) {
 			if pat == "none" {
 				continue
 			}
-			p := strings.NewReplacer("%%", "%", "%h", u.home, "%u", u.name, "%U", "").Replace(pat)
+			uid := ""
+			if lu, err := user.Lookup(u.name); err == nil {
+				uid = lu.Uid
+			}
+			if strings.Contains(pat, "%U") && uid == "" {
+				continue // can't resolve the user's ID here
+			}
+			p := strings.NewReplacer("%%", "%", "%h", u.home, "%u", u.name, "%U", uid).Replace(pat)
 			p = strings.ReplaceAll(p, "__PROGRAMDATA__", filepath.Dir(e.sshConfDir))
 			p = expandHome(p, u.home)
 			if !filepath.IsAbs(p) {
@@ -627,8 +668,7 @@ func (e *sysEnv) checkKnownHosts(r *Reporter, path string) {
 		weak++
 		r.Review("Servers you trust that use weak host keys (known_hosts)",
 			fmt.Sprintf("%s line %d: %s (%s)", path, i+1, host, k),
-			"These servers offer DSA, RSA under 3072, or ECDSA P-256 host keys. Ask their admins to switch to stronger keys,\n"+
-				"or remove entries for servers you no longer use:\n    ssh-keygen -R <host>")
+			"Ask the servers' admins to switch to Ed25519 or ECDSA P-384 host keys. Remove entries for servers you no longer use:\n    ssh-keygen -R <host>")
 	}
 	if weak == 0 {
 		r.Pass("No weak host keys in " + path)
@@ -638,7 +678,7 @@ func (e *sysEnv) checkKnownHosts(r *Reporter, path string) {
 // checkAgent rates keys loaded in ssh-agent that weren't already rated from
 // files. It returns how many keys the agent holds.
 func (e *sysEnv) checkAgent(ctx context.Context, r *Reporter) int {
-	add := lookPath("ssh-add", filepath.Join(os.Getenv("SystemRoot"), "System32", "OpenSSH", "ssh-add.exe"))
+	add := lookPath("ssh-add", winOpenSSH("ssh-add.exe"))
 	if add == "" || (runtime.GOOS != "windows" && os.Getenv("SSH_AUTH_SOCK") == "") {
 		return 0
 	}

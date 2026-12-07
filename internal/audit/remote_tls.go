@@ -133,7 +133,7 @@ func (p *tlsProbe) versions(ctx context.Context, r *Reporter) {
 			"Turn on TLS 1.3 on the server or load balancer. NSA calls for TLS 1.3 with post-quantum key exchange.")
 	case supports[tls.VersionTLS12]:
 		r.Plan("TLS 1.2 still accepted", p.where,
-			"TLS 1.2 has no post-quantum key exchange, so older clients fall back to classical crypto. Turn it off once your clients allow.")
+			"Turn TLS 1.2 off once your clients no longer need it.")
 	default:
 		r.Pass(p.where + " accepts only TLS 1.3")
 	}
@@ -154,12 +154,11 @@ func (p *tlsProbe) pq(ctx context.Context, r *Reporter) {
 	switch {
 	case len(have) == 0:
 		r.Fix("No post-quantum key exchange", p.where+" (negotiated "+p.base.CurveID.String()+")",
-			"Traffic recorded today could be decrypted once a large quantum computer exists (\"harvest now, decrypt later\").\n"+
-				"Enable the hybrid groups X25519MLKEM768 and SecP384r1MLKEM1024 (OpenSSL 3.5+, BoringSSL, Go 1.24+, or your CDN's post-quantum setting).")
+			"Enable the hybrid groups X25519MLKEM768 and SecP384r1MLKEM1024. They need OpenSSL 3.5+, BoringSSL or Go 1.24+; on a CDN, turn on its post-quantum setting.")
 	case !ok[tls.SecP384r1MLKEM1024]:
 		r.Pass(p.where + " supports post-quantum key exchange (" + strings.Join(have, ", ") + ")")
 		r.Plan("Post-quantum key exchange below the CNSA 2.0 level", p.where+" ("+strings.Join(have, ", ")+")",
-			"CNSA 2.0 calls for ML-KEM-1024. Also enable SecP384r1MLKEM1024 when your TLS stack supports it (OpenSSL 3.5+, Go 1.26+).")
+			"Also enable SecP384r1MLKEM1024 when your TLS stack supports it (OpenSSL 3.5+, Go 1.26+).")
 	default:
 		r.Pass(p.where + " supports CNSA 2.0 key exchange (" + strings.Join(have, ", ") + ")")
 	}
@@ -182,7 +181,7 @@ func (p *tlsProbe) ciphers(ctx context.Context, r *Reporter) {
 	noFS := suitesWhere(func(s *tls.CipherSuite) bool { return strings.HasPrefix(s.Name, "TLS_RSA_") })
 	if tls12(noFS) {
 		r.Fix("Cipher suites without forward secrecy accepted", p.where,
-			"Remove the TLS_RSA_* suites. With them, anyone who later gets the server's key can decrypt recorded traffic.")
+			"Remove the TLS_RSA_* cipher suites from the server's TLS settings.")
 	}
 	cbc := suitesWhere(func(s *tls.CipherSuite) bool {
 		return strings.HasPrefix(s.Name, "TLS_ECDHE_") && strings.Contains(s.Name, "CBC")

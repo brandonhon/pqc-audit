@@ -42,14 +42,19 @@ func splitList(s string) []string {
 type algScope struct {
 	who     string // "SSH server", "SSH client", "git", or a remote host
 	where   string
-	howTo   string // how to apply a setting, e.g. "Set in sshd_config, then ..."
+	howTo   string // how to apply a setting, e.g. "Set this in /etc/ssh/sshd_config:"
+	after   string // a command to run after changing it, e.g. reloading sshd
 	ordered bool   // the list's order is the preference order (client side)
 	partial bool   // a +/- modifier list: only look for weak entries
 	recKex  string
 }
 
 func (s algScope) fix(setting string) string {
-	return s.howTo + "\n    " + setting
+	f := s.howTo + "\n    " + setting
+	if s.after != "" {
+		f += "\nThen run:\n    " + s.after
+	}
+	return f
 }
 
 func checkKex(r *Reporter, s algScope, list string) {
@@ -80,15 +85,13 @@ func checkKex(r *Reporter, s algScope, list string) {
 	}
 	switch {
 	case !pq:
-		r.Fix("No post-quantum key exchange ("+s.who+")", s.where,
-			"Traffic recorded today could be decrypted once a large quantum computer exists (\"harvest now, decrypt later\").\n"+
-				s.fix("KexAlgorithms "+rec))
+		r.Fix("No post-quantum key exchange ("+s.who+")", s.where, s.fix("KexAlgorithms "+rec))
 	case s.ordered && !isPQKex(algs[0]):
 		r.Review("Post-quantum key exchange is enabled but not preferred ("+s.who+")", s.where+" (first choice: "+algs[0]+")",
 			"Put the post-quantum algorithm first.\n"+s.fix("KexAlgorithms "+rec))
 	case !mlkem:
 		r.Review("Post-quantum key exchange is not the NIST standard ML-KEM ("+s.who+")", s.where+" (sntrup761 only)",
-			"sntrup761 is post-quantum but not NIST-standardized. Add ML-KEM (OpenSSH 9.9+):\n"+s.fix("KexAlgorithms "+rec))
+			"Add ML-KEM first (needs OpenSSH 9.9 or newer). "+s.fix("KexAlgorithms "+rec))
 	case weak:
 		// The weak entries are already reported; no pass while they remain.
 	default:
@@ -101,7 +104,7 @@ func checkKex(r *Reporter, s algScope, list string) {
 				}
 			}
 		}
-		r.Pass(fmt.Sprintf("%s key exchange is post-quantum (%s): %s", s.who, first, s.where))
+		r.Pass(fmt.Sprintf("%s key exchange is post-quantum: %s (%s)", s.who, first, s.where))
 	}
 }
 
@@ -165,7 +168,7 @@ func checkMACs(r *Reporter, s algScope, list string) {
 	}
 	if len(old) > 0 && !s.partial {
 		r.Plan("Legacy MACs still enabled ("+s.who+")", s.where+": "+strings.Join(old, ", "),
-			"Low risk, but CNSA wants SHA-384 or better. When convenient:\n"+s.fix("MACs "+recMACs))
+			"When convenient. "+s.fix("MACs "+recMACs))
 	}
 	if len(bad) == 0 && len(old) == 0 && !s.partial && list != "" {
 		r.Pass(s.who + " MACs OK: " + s.where)
@@ -197,6 +200,6 @@ func checkOpenSSHVersion(r *Reporter, who, raw, upgradeWhere string) {
 		r.Review("OpenSSH does not support ML-KEM (the NIST post-quantum standard)", who+": "+v,
 			"Upgrade OpenSSH"+upgradeWhere+" to 9.9 or newer. Until then, sntrup761 is the post-quantum option available.")
 	default:
-		r.Pass(who + " " + v + " supports ML-KEM")
+		r.Pass("OpenSSH " + strings.Replace(strings.TrimPrefix(v, "OpenSSH_"), "for_Windows_", "for Windows ", 1) + " (" + who + ") supports ML-KEM")
 	}
 }

@@ -15,6 +15,8 @@ type Finding struct {
 	Check    string         `json:"check"`
 	Where    []string       `json:"where"`
 	Fix      string         `json:"fix"`
+	Why      string         `json:"why,omitempty"`
+	Who      string         `json:"who,omitempty"`
 }
 
 type Pass struct {
@@ -87,7 +89,7 @@ func (run *Run) add(e audit.Event) {
 		k := string(e.Sev) + "|" + e.Title
 		f := run.byKey[k]
 		if f == nil {
-			f = &Finding{Severity: e.Sev, Title: e.Title, Check: e.Check, Fix: e.Fix}
+			f = &Finding{Severity: e.Sev, Title: e.Title, Check: e.Check, Fix: e.Fix, Why: e.Why, Who: e.Who}
 			run.byKey[k] = f
 			run.Findings = append(run.Findings, f)
 		}

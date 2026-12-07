@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="PQC Audit">
+  <rect width="512" height="512" rx="112" fill="#151B26"/>
+  <circle cx="136" cy="136" r="40.8" fill="#8794FF"/>
+  <circle cx="256" cy="136" r="40.8" fill="#8794FF"/>
+  <circle cx="376" cy="136" r="40.8" fill="#8794FF"/>
+  <circle cx="136" cy="256" r="40.8" fill="#8794FF"/>
+  <circle cx="256" cy="256" r="71.4" fill="none" stroke="#E0434A" stroke-opacity=".35" stroke-width="11.424"/>
+  <circle cx="256" cy="256" r="46.92" fill="#E0434A"/>
+  <circle cx="376" cy="256" r="40.8" fill="#8794FF"/>
+  <circle cx="136" cy="376" r="40.8" fill="#8794FF"/>
+  <circle cx="256" cy="376" r="40.8" fill="#8794FF"/>
+  <circle cx="376" cy="376" r="40.8" fill="#8794FF"/>
+</svg>

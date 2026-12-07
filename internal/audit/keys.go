@@ -2,6 +2,7 @@ package audit
 
 import (
 	"bytes"
+	"crypto"
 	"crypto/ecdsa"
 	"crypto/ed25519"
 	"crypto/rsa"
@@ -249,7 +250,7 @@ func ParsePrivateKey(data []byte) (KeyInfo, error) {
 	if err != nil {
 		return KeyInfo{}, err
 	}
-	if s, ok := key.(interface{ Public() any }); ok {
+	if s, ok := key.(crypto.Signer); ok {
 		return CryptoKeyInfo(s.Public()), nil
 	}
 	return KeyInfo{}, errors.New("unsupported key")

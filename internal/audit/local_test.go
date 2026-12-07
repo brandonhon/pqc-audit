@@ -281,7 +281,10 @@ func TestGitHelpers(t *testing.T) {
 	for in, want := range map[string]string{
 		"git@github.com:me/repo.git":          "github.com",
 		"github-work:me/repo.git":             "github-work",
-		"ssh://git@gitlab.example.com:2222/x": "gitlab.example.com",
+		"ssh://git@gitlab.example.com:2222/x": "gitlab.example.com:2222",
+		"ssh://git@gitlab.example.com:22/x":   "gitlab.example.com",
+		"git@[::1]:repo.git":                  "::1",
+		"ssh://git@[2001:db8::1]:2222/r":      "[2001:db8::1]:2222",
 		"https://github.com/me/repo.git":      "",
 		`C:\repos\thing`:                      "",
 		"/srv/git/repo.git":                   "",
