@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"flag"
 	"io"
 	"log"
 	"net/http"
@@ -61,5 +62,60 @@ func TestScanTLSExitCodesAndFlagsAnywhere(t *testing.T) {
 	code = runScan([]string{"-f", "-", "-format", "markdown", "tls"}, strings.NewReader(addr+"\n# done\n"), &out, &errb)
 	if code != exitMustFix || !strings.Contains(out.String(), "| "+addr+" |") {
 		t.Errorf("stdin targets: exit %d\n%s", code, out.String())
+	}
+}
+
+// The help texts are written by hand; every real flag must appear in them,
+// and no line may be wider than a standard terminal.
+func TestHelpListsEveryFlag(t *testing.T) {
+	var ui uiOpts
+	var so scanOpts
+	for help, fs := range map[string]*flag.FlagSet{mainHelp(): newMainFlags(&ui), scanHelp: newScanFlags(&so)} {
+		fs.VisitAll(func(f *flag.Flag) {
+			if !strings.Contains(help, "  -"+f.Name+" ") {
+				t.Errorf("help for %s doesn't list -%s", fs.Name(), f.Name)
+			}
+		})
+		for _, line := range strings.Split(help, "\n") {
+			if len(line) > 80 {
+				t.Errorf("help line over 80 columns: %q", line)
+			}
+		}
+	}
+}
+
+func TestParseMain(t *testing.T) {
+	for _, tc := range []struct {
+		args     []string
+		code     int
+		ok       bool
+		out, err string
+	}{
+		{args: nil, ok: true},
+		{args: []string{"-no-browser"}, ok: true},
+		{args: []string{"-help"}, out: "Usage:"},
+		{args: []string{"--help"}, out: "Usage:"},
+		{args: []string{"help"}, out: "Usage:"},
+		{args: []string{"help", "scan"}, out: "What to scan:"},
+		{args: []string{"version"}, out: "pqc-audit " + version},
+		{args: []string{"-version"}, out: "pqc-audit " + version},
+		{args: []string{"bogus"}, code: exitUsage, err: `unknown command "bogus"`},
+		{args: []string{"-bogus"}, code: exitUsage, err: "Run pqc-audit -help"},
+	} {
+		var out, errb bytes.Buffer
+		_, code, ok := parseMain(tc.args, &out, &errb)
+		if code != tc.code || ok != tc.ok || !strings.Contains(out.String(), tc.out) || !strings.Contains(errb.String(), tc.err) {
+			t.Errorf("%v: code %d ok %v\nstdout: %s\nstderr: %s", tc.args, code, ok, out.String(), errb.String())
+		}
+		if tc.out != "" && errb.Len() > 0 {
+			t.Errorf("%v: help or version wrote to stderr: %s", tc.args, errb.String())
+		}
+	}
+}
+
+func TestScanHelpGoesToStdout(t *testing.T) {
+	var out, errb bytes.Buffer
+	if code := runScan([]string{"-help"}, strings.NewReader(""), &out, &errb); code != exitOK || !strings.Contains(out.String(), "Exit status:") || errb.Len() > 0 {
+		t.Errorf("exit %d\nstdout: %s\nstderr: %s", code, out.String(), errb.String())
 	}
 }

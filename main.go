@@ -8,6 +8,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"log/slog"
 	"net"
 	"net/http"
@@ -16,6 +17,7 @@ import (
 	"os/signal"
 	"runtime"
 	"strconv"
+	"strings"
 	"syscall"
 	"time"
 
@@ -29,27 +31,105 @@ var version = "dev"
 // defaultAddr is where the UI listens unless -addr says otherwise.
 const defaultAddr = "127.0.0.1:7720"
 
+// mainHelp is printed by `pqc-audit -help`. Keep it in step with
+// newMainFlags; TestHelpListsEveryFlag checks that every flag is here.
+func mainHelp() string {
+	return `PQC Audit ` + version + `
+
+Finds the cryptography a quantum computer will break, on this computer,
+SSH servers and websites, and says exactly what to change. It follows
+NSA's CNSA 2.0 guidance.
+
+Usage:
+  pqc-audit [flags]          open the audit in your browser
+  pqc-audit scan WHAT ...    run it in the terminal; see pqc-audit scan -help
+  pqc-audit help [scan]      show this help, or the help for scan
+  pqc-audit version          print the version
+
+Flags:
+  -no-browser      print the private link instead of opening a browser
+                   (on a server over SSH: ssh -L 7720:127.0.0.1:7720 host)
+  -addr ADDR       loopback address to listen on (default ` + defaultAddr + `);
+                   another port is picked if it is busy
+  -idle-quit DUR   quit this long after the last browser tab closes
+                   (default 5m; 0: never)
+  -version         print the version
+
+Run as root/administrator to also check sshd and every user's keys.
+Stop it with Quit in the page or Ctrl+C.
+
+Examples:
+  pqc-audit
+  sudo pqc-audit -no-browser
+  pqc-audit scan tls example.com
+
+More: https://brandonhon.github.io/pqc-audit/
+`
+}
+
+// uiOpts holds the flags for the browser UI.
+type uiOpts struct {
+	addr      string
+	noBrowser bool
+	version   bool
+	idleQuit  time.Duration
+}
+
+// newMainFlags defines the browser UI's flags. Help comes from mainHelp,
+// so the descriptions here are only for reading the code.
+func newMainFlags(o *uiOpts) *flag.FlagSet {
+	fs := flag.NewFlagSet("pqc-audit", flag.ContinueOnError)
+	fs.StringVar(&o.addr, "addr", defaultAddr, "loopback address to listen on; another port is picked if this one is busy")
+	fs.BoolVar(&o.noBrowser, "no-browser", false, "don't open a browser; print the link instead (for SSH sessions)")
+	fs.BoolVar(&o.version, "version", false, "print the version and exit")
+	fs.DurationVar(&o.idleQuit, "idle-quit", 5*time.Minute, "quit this long after the last browser tab closed (0: never)")
+	return fs
+}
+
+// parseMain reads the command line for the browser UI. It handles help,
+// version and usage errors itself: then ok is false and the program
+// should exit with code.
+func parseMain(args []string, stdout, stderr io.Writer) (o uiOpts, code int, ok bool) {
+	fs := newMainFlags(&o)
+	fs.SetOutput(stderr) // parse errors
+	fs.Usage = func() {}
+	err := fs.Parse(args)
+	switch {
+	case errors.Is(err, flag.ErrHelp):
+		_, _ = fmt.Fprint(stdout, mainHelp())
+		return o, exitOK, false
+	case err != nil:
+		_, _ = fmt.Fprintln(stderr, "Run pqc-audit -help for usage.")
+		return o, exitUsage, false
+	case o.version:
+		_, _ = fmt.Fprintln(stdout, "pqc-audit", version)
+		return o, exitOK, false
+	}
+	switch rest := fs.Args(); {
+	case len(rest) == 0:
+		return o, exitOK, true
+	case rest[0] == "help" && len(rest) == 2 && rest[1] == "scan":
+		_, _ = fmt.Fprint(stdout, scanHelp)
+	case rest[0] == "help" && len(rest) == 1:
+		_, _ = fmt.Fprint(stdout, mainHelp())
+	case rest[0] == "version" && len(rest) == 1:
+		_, _ = fmt.Fprintln(stdout, "pqc-audit", version)
+	default:
+		_, _ = fmt.Fprintf(stderr, "pqc-audit: unknown command %q\nRun pqc-audit -help for usage.\n", strings.Join(rest, " "))
+		return o, exitUsage, false
+	}
+	return o, exitOK, false
+}
+
 func main() {
 	if len(os.Args) > 1 && os.Args[1] == "scan" {
 		os.Exit(runScan(os.Args[2:], os.Stdin, os.Stdout, os.Stderr))
 	}
-	addr := flag.String("addr", defaultAddr, "loopback address to listen on; another port is picked if this one is busy")
-	noBrowser := flag.Bool("no-browser", false, "don't open a browser; print the link instead (for SSH sessions)")
-	showVersion := flag.Bool("version", false, "print the version and exit")
-	idleQuit := flag.Duration("idle-quit", 5*time.Minute, "quit this long after the last browser tab closed (0: never)")
-	flag.Usage = func() {
-		fmt.Fprintf(os.Stderr, "Usage: pqc-audit [flags]\n       pqc-audit scan [flags] local | ssh HOST... | tls HOST...\n\n"+
-			"Starts the post-quantum audit and opens it in your browser, or with scan,\n"+
-			"runs it in the terminal and prints a report (pqc-audit scan -help).\n"+
-			"Run as root/administrator to also check sshd and every user's keys.\n\nFlags:\n")
-		flag.PrintDefaults()
+	o, code, ok := parseMain(os.Args[1:], os.Stdout, os.Stderr)
+	if !ok {
+		os.Exit(code)
 	}
-	flag.Parse()
-	if *showVersion {
-		fmt.Println("pqc-audit", version)
-		return
-	}
-	if err := run(*addr, *noBrowser, *idleQuit); err != nil {
+	if err := run(o.addr, o.noBrowser, o.idleQuit); err != nil {
 		fmt.Fprintln(os.Stderr, "pqc-audit:", err)
 		os.Exit(1)
 	}

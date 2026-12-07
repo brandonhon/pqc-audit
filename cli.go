@@ -26,23 +26,52 @@ const (
 	exitInterrupted = 130 // stopped with Ctrl+C, as shells report it
 )
 
-// scanUsage is printed by `pqc-audit scan -help`, before the flag list.
-const scanUsage = `Usage: pqc-audit scan [flags] local
-       pqc-audit scan [flags] ssh  [user@]host[:port] ...
-       pqc-audit scan [flags] tls  host[:port] | https://... | smtp://host ...
+// scanHelp is printed by `pqc-audit scan -help`. Keep it in step with
+// newScanFlags; TestHelpListsEveryFlag checks that every flag is here.
+const scanHelp = `Run the audit in the terminal and print a report. No browser needed, so it
+suits servers, cron, Ansible and CI.
 
-Runs an audit without the browser and prints a report.
+Usage:
+  pqc-audit scan local [flags]
+  pqc-audit scan ssh [user@]host[:port]... [flags]
+  pqc-audit scan tls host[:port] | URL... [flags]
 
-  local   this computer
-  ssh     SSH servers (reads their offer; never logs in)
-  tls     websites and other TLS services; smtp://, submission://, imap://,
-          pop3://, ftp://, postgres:// and ldap:// use STARTTLS
+What to scan:
+  local    this computer (run as root/administrator to also check sshd
+           and every user's keys)
+  ssh      SSH servers: reads their key exchange offer and host keys,
+           never logs in
+  tls      websites and other TLS services. smtp://, submission://,
+           imap://, pop3://, ftp://, postgres:// and ldap:// (or just
+           their standard port) use STARTTLS
 
-Exit status: 0 nothing to fix, 1 something must be fixed, 2 usage error,
-3 a target could not be reached (and nothing must be fixed), 130 stopped
-with Ctrl+C (the report is partial).
+Input:
+  -f FILE          read more targets from FILE, one per line
+                   ("-" for standard input; "#" starts a comment)
+  -parallel N      remote targets to scan at once (default 4)
+  -git-remotes     local: also check the SSH servers your git remotes
+                   point at
 
-Flags:
+Output:
+  -format FORMAT   text (default), pdf, csv, json, markdown, or cbom
+                   (a CycloneDX 1.6 cryptography bill of materials)
+  -o FILE          write the report to FILE (a PDF needs this in a
+                   terminal)
+  -verbose         text: also list passed checks and notes
+  -no-color        text: no colors
+
+Exit status:
+  0      nothing must be fixed
+  1      something must be fixed
+  2      usage error
+  3      a target could not be reached (and nothing must be fixed)
+  130    stopped with Ctrl+C; the report is partial
+
+Examples:
+  sudo pqc-audit scan local
+  pqc-audit scan ssh git.example.com user@host:2222
+  pqc-audit scan tls example.com smtp://mail.example.com postgres://db:5432
+  pqc-audit scan tls -f hosts.txt -format pdf -o report.pdf
 `
 
 // splitTargets reads targets separated by spaces, commas or new lines;
@@ -77,11 +106,10 @@ type scanOpts struct {
 	parallel          int
 }
 
-// parseScanArgs accepts flags before or after the positional arguments.
-func parseScanArgs(args []string, stderr io.Writer) (scanOpts, []string, error) {
-	var o scanOpts
+// newScanFlags defines the `scan` flags. Help comes from scanHelp, so
+// the descriptions here are only for reading the code.
+func newScanFlags(o *scanOpts) *flag.FlagSet {
 	fs := flag.NewFlagSet("scan", flag.ContinueOnError)
-	fs.SetOutput(stderr)
 	fs.StringVar(&o.format, "format", "text", "report format: "+strings.Join(report.Formats, ", "))
 	fs.StringVar(&o.out, "o", "", "write the report to this file instead of standard output")
 	fs.StringVar(&o.file, "f", "", "read more targets from this file (one per line; - for standard input)")
@@ -89,10 +117,17 @@ func parseScanArgs(args []string, stderr io.Writer) (scanOpts, []string, error) 
 	fs.BoolVar(&o.noColor, "no-color", false, "text format: no colors")
 	fs.BoolVar(&o.gitRemotes, "git-remotes", false, "local: also connect to the SSH servers git remotes point at")
 	fs.IntVar(&o.parallel, "parallel", 4, "remote targets to scan at once")
-	fs.Usage = func() {
-		_, _ = fmt.Fprint(stderr, scanUsage)
-		fs.PrintDefaults()
-	}
+	return fs
+}
+
+// parseScanArgs accepts flags before or after the positional arguments.
+// The flag package prints parse errors to stderr; -help returns
+// flag.ErrHelp and prints nothing.
+func parseScanArgs(args []string, stderr io.Writer) (scanOpts, []string, error) {
+	var o scanOpts
+	fs := newScanFlags(&o)
+	fs.SetOutput(stderr)
+	fs.Usage = func() {}
 	var pos []string
 	for {
 		if err := fs.Parse(args); err != nil {
@@ -117,9 +152,11 @@ func parseScanArgs(args []string, stderr io.Writer) (scanOpts, []string, error) 
 func runScan(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	o, pos, err := parseScanArgs(args, stderr)
 	if errors.Is(err, flag.ErrHelp) {
+		_, _ = fmt.Fprint(stdout, scanHelp)
 		return exitOK
 	}
 	if err != nil {
+		_, _ = fmt.Fprintln(stderr, "Run pqc-audit scan -help for usage.")
 		return exitUsage
 	}
 	usage := func(msg string) int {
