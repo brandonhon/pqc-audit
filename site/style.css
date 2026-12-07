@@ -159,6 +159,21 @@ dd { margin: 0; color: var(--muted); }
 
 .foot { border-top: 1px solid var(--line); padding-block: 2rem 3rem; color: var(--muted); font-size: .95rem; }
 
+/* Back to top: top.js adds .show once the page has scrolled a little.
+   Without JavaScript it stays hidden. */
+.to-top {
+  position: fixed; right: clamp(1rem, 3vw, 2rem); bottom: clamp(1rem, 3vw, 2rem); z-index: 3;
+  width: 46px; height: 46px; display: grid; place-items: center;
+  border-radius: 50%; border: 1px solid var(--line); background: var(--surface); color: var(--ink);
+  box-shadow: 0 8px 24px -8px rgba(0,0,0,.45);
+  opacity: 0; visibility: hidden; transform: translateY(8px);
+  transition: opacity .2s ease, transform .2s ease, visibility 0s linear .2s, border-color .15s ease;
+}
+.to-top.show { opacity: 1; visibility: visible; transform: none; transition-delay: 0s; }
+.to-top:hover { border-color: var(--accent); color: var(--accent); }
+.to-top svg { width: 22px; height: 22px; }
+@media (prefers-reduced-motion: reduce) { .to-top { transition: none; } }
+
 @media (max-width: 900px) {
   .feature, .feature.flip, .cli, .checks-grid { grid-template-columns: minmax(0, 1fr); }
   .feature.flip .feature-text { order: 0; }

@@ -77,7 +77,7 @@
 <body>
 <a class="skip" href="#main">Skip to content</a>
 
-<header class="bar">
+<header class="bar" id="top">
   <a class="brand" href="./" aria-label="PQC Audit home">
     <svg class="mark" viewBox="0 0 24 24" aria-hidden="true"><g fill="currentColor"><circle cx="4" cy="4" r="2.6"/><circle cx="12" cy="4" r="2.6"/><circle cx="20" cy="4" r="2.6"/><circle cx="4" cy="12" r="2.6"/><circle cx="20" cy="12" r="2.6"/><circle cx="4" cy="20" r="2.6"/><circle cx="12" cy="20" r="2.6"/><circle cx="20" cy="20" r="2.6"/></g><circle cx="12" cy="12" r="3.1" class="hot"/></svg>
     PQC Audit
@@ -302,5 +302,10 @@ chmod +x pqc-audit-*
   <p>PQC Audit is open source under the <a href="https://github.com/brandonhon/pqc-audit/blob/main/LICENSE">Apache License 2.0</a>. · <a href="https://github.com/brandonhon/pqc-audit/releases">Releases</a> · <a href="https://github.com/brandonhon/pqc-audit/blob/main/SECURITY.md">Report a security issue</a></p>
   <p class="fine">Screenshots show scans of public test hosts (badssl.com and Cloudflare's post-quantum research server).</p>
 </footer>
+
+<a class="to-top" href="#top" aria-label="Back to top" title="Back to top">
+  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M5.5 11.5 12 5l6.5 6.5" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+</a>
+<script src="top.js" defer></script>
 </body>
 </html>
