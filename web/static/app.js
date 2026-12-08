@@ -119,6 +119,10 @@ function syncThemeButtons() {
 // ---------------------------------------------------------------------------
 let token = sessionStorage.getItem("pqc-token") || "";
 let hostname = "";
+// localID names this computer for the comparison with the last audit. The
+// hostname alone isn't enough: WSL and Windows share it (and the browser),
+// and an administrator run sees places a normal run can't.
+let localID = "";
 
 async function boot() {
   const params = new URLSearchParams(location.hash.slice(1));
@@ -139,6 +143,7 @@ async function boot() {
   if (!res) return;
   const info = await res.json();
   hostname = info.host.hostname;
+  localID = [info.host.hostname, info.host.os, info.host.admin ? "admin" : "user"].join("|");
   // Which machine, and whether the audit can see everything: only matters
   // when auditing this computer, so it lives in that form.
   $("#machine").replaceChildren(
@@ -951,7 +956,7 @@ function sortTargetList() {
 // Comparing with the last audit of the same targets
 // ---------------------------------------------------------------------------
 function sessionKey() {
-  const targets = session.kind === "local" ? [hostname] : [...session.targets].sort();
+  const targets = session.kind === "local" ? [localID] : [...session.targets].sort();
   return "pqc-last-" + session.kind + ":" + targets.join(",");
 }
 
