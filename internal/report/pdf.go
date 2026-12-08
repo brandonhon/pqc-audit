@@ -28,8 +28,6 @@ var (
 	sevText  = map[audit.Severity]rgb{audit.Fix: hex("#B3261E"), audit.Review: hex("#8A5A00"), audit.Plan: hex("#3651C4"), audit.Pass: hex("#22703F")}
 )
 
-var sevIcon = map[audit.Severity]string{audit.Fix: "fix", audit.Review: "review", audit.Plan: "plan", audit.Pass: "pass"}
-
 // style is a text style: font, size and color.
 type style struct {
 	f     pdfFont
@@ -114,14 +112,7 @@ func issueCounts(rep *Report) audit.Summary {
 				continue
 			}
 			seen[k] = true
-			switch f.Severity {
-			case audit.Fix:
-				t.Fix++
-			case audit.Review:
-				t.Review++
-			case audit.Plan:
-				t.Plan++
-			}
+			t.Count(f.Severity)
 		}
 	}
 	return t
@@ -252,7 +243,7 @@ func (d *pdfDoc) summaryPage(rep *Report, headline string) {
 	}{{audit.Fix, t.Fix, "Must fix"}, {audit.Review, t.Review, "Should review"}, {audit.Plan, t.Plan, "Plan for later"}, {audit.Pass, t.Pass, "Passed"}} {
 		x := margin + float64(i)*(boxW+gapX)
 		d.roundRect(x, y, boxW, boxH, 6, cSurface)
-		d.icon(sevIcon[s.sev], x+12, y+boxH-26, 11, sevMark[s.sev])
+		d.icon(string(s.sev), x+12, y+boxH-26, 11, sevMark[s.sev])
 		numColor := cInk
 		if s.n == 0 {
 			numColor = cMuted
@@ -431,7 +422,7 @@ func (d *pdfDoc) details(rep *Report) {
 					d.gap(16)
 					d.need(80)
 					top := d.y
-					d.icon(sevIcon[sev], margin, top-13, 11, sevMark[sev])
+					d.icon(string(sev), margin, top-13, 11, sevMark[sev])
 					d.text(fBold, 13, sevText[sev], margin+17, top-12, sevLabel[sev])
 					d.y = top - 18
 					first = false
@@ -499,11 +490,11 @@ func (d *pdfDoc) findingCard(f *Finding, sev audit.Severity) {
 
 // appendix lists passed checks and notes for each target.
 func (d *pdfDoc) appendix(rep *Report) {
-	any := false
+	has := false
 	for _, run := range rep.Runs {
-		any = any || len(run.Passes) > 0 || len(run.Checks) > 0
+		has = has || len(run.Passes) > 0 || len(run.Checks) > 0
 	}
-	if !any {
+	if !has {
 		return
 	}
 	d.gap(24)

@@ -177,7 +177,7 @@ func (s *server) scan(w http.ResponseWriter, r *http.Request) {
 	case "tls":
 		checks, target, err = audit.TLSChecks(req.Target)
 	default:
-		err = errBadKind
+		err = errors.New("unknown scan type")
 	}
 	if err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
@@ -237,9 +237,6 @@ func (s *server) report(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Disposition", `attachment; filename="`+name+`"`)
 	_, _ = w.Write(buf.Bytes())
 }
-
-// errBadKind answers a scan request for anything but local, ssh or tls.
-var errBadKind = errors.New("unknown scan type")
 
 // isLoopback reports whether addr's host is a loopback address or localhost.
 func isLoopback(addr string) bool {

@@ -13,10 +13,6 @@ import (
 	"strings"
 )
 
-// ---------------------------------------------------------------------------
-// WireGuard
-// ---------------------------------------------------------------------------
-
 // wgPSKTitle and wgPSKFix describe a WireGuard peer without a preshared key.
 const wgPSKTitle = "WireGuard peer without a preshared key (no post-quantum protection)"
 const wgPSKFix = "Add a preshared key to each peer: it mixes in a secret a quantum computer can't recover. Make one per peer and use it on both ends:\n" +
@@ -90,10 +86,8 @@ func (e *sysEnv) checkWireGuard(r *Reporter) int {
 		files = append(files, m...)
 	}
 	nmFiles, _ := filepath.Glob("/etc/NetworkManager/system-connections/*")
-	for _, d := range []string{"/etc/wireguard"} {
-		if _, err := os.ReadDir(d); errors.Is(err, fs.ErrPermission) {
-			e.permNote(r, d)
-		}
+	if _, err := os.ReadDir("/etc/wireguard"); errors.Is(err, fs.ErrPermission) {
+		e.permNote(r, "/etc/wireguard")
 	}
 	n := 0
 	check := func(path string, nm bool) {
@@ -125,10 +119,6 @@ func (e *sysEnv) checkWireGuard(r *Reporter) int {
 	}
 	return n
 }
-
-// ---------------------------------------------------------------------------
-// IPsec: strongSwan (swanctl and ipsec.conf) and Libreswan
-// ---------------------------------------------------------------------------
 
 var (
 	ipsecLine = regexp.MustCompile(`(?i)^\s*(proposals|esp_proposals|ah_proposals|ike|esp|phase2alg)\s*=\s*(.+)$`)
@@ -242,10 +232,6 @@ func (e *sysEnv) checkIPsec(ctx context.Context, r *Reporter) int {
 	return n
 }
 
-// ---------------------------------------------------------------------------
-// OpenVPN
-// ---------------------------------------------------------------------------
-
 // inlineCert finds a certificate embedded in an .ovpn file.
 var inlineCert = regexp.MustCompile(`(?s)<cert>(.*?)</cert>`)
 
@@ -339,7 +325,7 @@ func addVPNCert(r *Reporter, conf, p string) {
 	if !filepath.IsAbs(p) {
 		p = filepath.Join(filepath.Dir(conf), p)
 	}
-	checkCertFile(r, p)
+	checkCertFileAs(r, p, p)
 }
 
 // checkVPN is the "VPN and IPsec" check.

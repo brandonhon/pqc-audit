@@ -3,6 +3,7 @@ package audit
 import (
 	"fmt"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -18,10 +19,8 @@ const (
 // hasAlg reports whether a comma list holds any of names exactly.
 func hasAlg(list string, names ...string) bool {
 	for _, a := range splitList(list) {
-		for _, n := range names {
-			if a == n {
-				return true
-			}
+		if slices.Contains(names, a) {
+			return true
 		}
 	}
 	return false
@@ -177,7 +176,7 @@ func checkMACs(r *Reporter, s algScope, list string) {
 	}
 	if len(old) > 0 && !s.partial {
 		r.Plan("Legacy MACs still enabled ("+s.who+")", s.where+": "+strings.Join(old, ", "),
-			"When convenient. "+s.fix("MACs "+recMACs))
+			"Remove them once nothing needs them. "+s.fix("MACs "+recMACs))
 	}
 	if len(bad) == 0 && len(old) == 0 && !s.partial && list != "" {
 		r.Pass(s.who + " MACs OK: " + s.where)

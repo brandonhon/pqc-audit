@@ -16,12 +16,15 @@ var whoLabel = map[string]string{"ca": "the certificate authority", "publisher":
 // sevLabel names each severity.
 var sevLabel = map[audit.Severity]string{audit.Fix: "Must fix", audit.Review: "Should review", audit.Plan: "Plan for later"}
 
-// fixParts splits fix text into prose and code: lines indented four spaces
-// are commands.
-func fixParts(fix string) (parts []struct {
+// fixPart is a run of fix text: prose, or commands to copy.
+type fixPart struct {
 	code bool
 	text string
-}) {
+}
+
+// fixParts splits fix text into prose and code: lines indented four spaces
+// are commands.
+func fixParts(fix string) (parts []fixPart) {
 	for _, l := range strings.Split(fix, "\n") {
 		code := strings.HasPrefix(l, "    ")
 		if code {
@@ -33,17 +36,10 @@ func fixParts(fix string) (parts []struct {
 			parts[n-1].text += "\n" + l
 			continue
 		}
-		parts = append(parts, struct {
-			code bool
-			text string
-		}{code, l})
+		parts = append(parts, fixPart{code, l})
 	}
 	return parts
 }
-
-// ---------------------------------------------------------------------------
-// Text (terminal)
-// ---------------------------------------------------------------------------
 
 // TextOptions control the terminal report.
 type TextOptions struct {
@@ -63,7 +59,7 @@ func clean(s string) string {
 	}, s)
 }
 
-// Text writes the terminal report, laid out like the original shell script's.
+// Text writes the terminal report.
 func Text(w io.Writer, rep *Report, o TextOptions) error {
 	c := func(code, s string) string {
 		if !o.Color {
@@ -130,7 +126,7 @@ func Text(w io.Writer, rep *Report, o TextOptions) error {
 				}
 			}
 		} else if len(run.Passes) > 0 {
-			fmt.Fprintf(&b, "\n%s\n", c("2", fmt.Sprintf("%d %s passed. Use -verbose to list them and the notes.", len(run.Passes), map[bool]string{true: "check", false: "checks"}[len(run.Passes) == 1])))
+			fmt.Fprintf(&b, "\n%s\n", c("2", fmt.Sprintf("%d %s passed. Use -verbose to list them and the notes.", len(run.Passes), plural(len(run.Passes), "check", "checks"))))
 		}
 		if !run.Complete {
 			fmt.Fprintf(&b, "\n%s\n", c("1;33", "This audit was stopped before it finished."))
@@ -147,10 +143,6 @@ func Text(w io.Writer, rep *Report, o TextOptions) error {
 	_, err := io.WriteString(w, b.String())
 	return err
 }
-
-// ---------------------------------------------------------------------------
-// Markdown
-// ---------------------------------------------------------------------------
 
 // mdEscape keeps scanned text from being read as Markdown or HTML.
 func mdEscape(s string) string {
@@ -230,10 +222,6 @@ func Markdown(w io.Writer, rep *Report) error {
 	return err
 }
 
-// ---------------------------------------------------------------------------
-// CSV
-// ---------------------------------------------------------------------------
-
 // csvCell keeps a spreadsheet from running scanned text as a formula: a
 // cell that starts with = + - @ (or a tab or carriage return) gets a
 // leading quote (OWASP's CSV injection advice).
@@ -268,10 +256,6 @@ func CSV(w io.Writer, rep *Report) error {
 	cw.Flush()
 	return cw.Error()
 }
-
-// ---------------------------------------------------------------------------
-// JSON
-// ---------------------------------------------------------------------------
 
 // JSON writes the whole report, inventory included.
 func JSON(w io.Writer, rep *Report) error {

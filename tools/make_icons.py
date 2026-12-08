@@ -19,8 +19,8 @@ FONT = sys.argv[1] if len(sys.argv) > 1 else os.path.expanduser("~/.local/share/
 # Brand colors: dark theme first, the light theme's stronger steps second.
 DARK = {"bg": "#151B26", "dots": "#8794FF", "hot": "#E0434A", "ink": "#E6EAF0"}
 LIGHT = {"bg": "#FFFFFF", "dots": "#3D4FD6", "hot": "#B3261E", "ink": "#1C2430"}
-SEV_LIGHT = {"fix": "#B3261E", "review": "#D99100", "plan": "#3E63DD", "pass": "#2F8F4E"}
 SEV_DARK = {"fix": "#E0434A", "review": "#C98F1C", "plan": "#6C84F2", "pass": "#2E9F63"}
+SEV_LIGHT = {"fix": "#B3261E", "review": "#D99100", "plan": "#3E63DD", "pass": "#2F8F4E"}
 
 
 def write(name, body):
@@ -61,11 +61,10 @@ def text_path(text, x, baseline, cap_height, tracking=-0.01):
 
 
 def app_icon(theme, name):
-    c = theme
     write(name, f'''
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="PQC Audit">
-  <rect width="512" height="512" rx="112" fill="{c["bg"]}"/>
-  {lattice(76, 76, 360, c["dots"], c["hot"], ring=True)}
+  <rect width="512" height="512" rx="112" fill="{theme["bg"]}"/>
+  {lattice(76, 76, 360, theme["dots"], theme["hot"], ring=True)}
 </svg>''')
 
 
@@ -105,13 +104,12 @@ def logos():
   <path fill="{theme["ink"]}" d="{d}"/>
 </svg>''')
     # Stacked, for square spaces such as a social card or an About box.
+    cap = 44
+    _, width = text_path("PQC Audit", 0, 0, cap)
+    w = max(width, 160) + 40
+    mx = (w - 160) / 2
+    d, _ = text_path("PQC Audit", (w - width) / 2, 160 + 36 + cap, cap)
     for theme, name in ((LIGHT, "logo-stacked.svg"), (DARK, "logo-stacked-on-dark.svg")):
-        cap = 44
-        d, width = text_path("PQC Audit", 0, 0, cap)
-        w = max(width, 160) + 40
-        mx = (w - 160) / 2
-        tx = (w - width) / 2
-        d, _ = text_path("PQC Audit", tx, 160 + 36 + cap, cap)
         write(name, f'''
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {w:.0f} {160 + 36 + cap + 16}" role="img" aria-label="PQC Audit">
   {lattice(mx, 0, 160, theme["dots"], theme["hot"], ring=True)}

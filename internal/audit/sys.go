@@ -77,7 +77,6 @@ func run(ctx context.Context, name string, args ...string) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, name, args...)
-	cmd.Stdin = nil
 	out, err := cmd.CombinedOutput()
 	return strings.TrimSpace(string(out)), err
 }

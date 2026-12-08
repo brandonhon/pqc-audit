@@ -14,10 +14,6 @@ import (
 	"strings"
 )
 
-// ---------------------------------------------------------------------------
-// Package signing keys (APT, RPM)
-// ---------------------------------------------------------------------------
-
 // pkgKeyGlobs is where APT and RPM keep repository signing keys.
 var pkgKeyGlobs = []string{
 	"/etc/apt/trusted.gpg", "/etc/apt/trusted.gpg.d/*", "/etc/apt/keyrings/*", "/usr/share/keyrings/*",
@@ -112,10 +108,6 @@ func (e *sysEnv) checkPackageKeys(ctx context.Context, r *Reporter) {
 	r.Note(fmt.Sprintf("Read %d package keyring files.", len(files)))
 }
 
-// ---------------------------------------------------------------------------
-// UEFI Secure Boot
-// ---------------------------------------------------------------------------
-
 // EFI_CERT_X509_GUID, as stored on disk (mixed-endian).
 var efiCertX509 = []byte{0xa1, 0x59, 0xc0, 0xa5, 0xe4, 0x94, 0xa7, 0x4a, 0x87, 0xb5, 0xab, 0x15, 0x5c, 0x2b, 0xf0, 0x72}
 
@@ -158,6 +150,10 @@ func readEFIVar(name string) ([]byte, error) {
 	return b[4:], nil
 }
 
+// secureBootPlanFix is shared by firmware db keys and Machine Owner Keys:
+// findings with one title show one fix text.
+const secureBootPlanFix = "Keep these on your migration list. Post-quantum firmware signing (LMS/XMSS, which CNSA 2.0 calls for) needs firmware and boot-chain support from the vendor."
+
 // checkSecureBoot rates the UEFI Secure Boot database (vendor keys) and the
 // Machine Owner Keys (keys the machine's owner enrolled, e.g. for DKMS).
 func (e *sysEnv) checkSecureBoot(ctx context.Context, r *Reporter) {
@@ -199,8 +195,7 @@ func (e *sysEnv) checkSecureBoot(ctx context.Context, r *Reporter) {
 				"These certificates come from Microsoft and your hardware vendor. Install firmware and Secure Boot (db/dbx) updates\n"+
 					"as vendors roll them out. Post-quantum firmware signing (LMS, XMSS, ML-DSA) will need new firmware or hardware.")
 		} else {
-			r.Plan("Firmware Secure Boot keys that are not quantum-safe", where,
-				"Ask your hardware vendor about post-quantum firmware signing (LMS/XMSS, which CNSA 2.0 calls for).")
+			r.Plan("Firmware Secure Boot keys that are not quantum-safe", where, secureBootPlanFix)
 		}
 	}
 	for _, c := range parseEFISignatureLists(mok) {
@@ -217,8 +212,7 @@ func (e *sysEnv) checkSecureBoot(ctx context.Context, r *Reporter) {
 					"    mokutil --import mok.der\n"+
 					"Reboot to confirm the enrollment, then remove the old key with mokutil --delete.")
 		default:
-			r.Plan("Firmware Secure Boot keys that are not quantum-safe", where,
-				"Keep it on your migration list for when the boot chain supports post-quantum signatures.")
+			r.Plan("Firmware Secure Boot keys that are not quantum-safe", where, secureBootPlanFix)
 		}
 	}
 }

@@ -305,11 +305,11 @@ func Write(w io.Writer, rep *Report, format string, o TextOptions) error {
 	switch format {
 	case "text":
 		return Text(w, rep, o)
-	case "markdown", "md":
+	case "markdown":
 		return Markdown(w, rep)
 	case "json":
 		return JSON(w, rep)
-	case "cbom", "cyclonedx":
+	case "cbom":
 		return CBOM(w, rep)
 	case "csv":
 		return CSV(w, rep)

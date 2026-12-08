@@ -2,12 +2,10 @@ package audit
 
 import (
 	"bytes"
-	"crypto"
 	"crypto/ecdsa"
 	"crypto/ed25519"
 	"crypto/rsa"
 	"crypto/sha256"
-	"crypto/x509"
 	"encoding/base64"
 	"encoding/binary"
 	"encoding/pem"
@@ -238,25 +236,10 @@ func ParsePrivateKey(data []byte) (KeyInfo, error) {
 	if block.Headers["Proc-Type"] != "" {
 		return KeyInfo{}, errors.New("encrypted key")
 	}
-	var key any
-	var err error
-	switch block.Type {
-	case "RSA PRIVATE KEY":
-		key, err = x509.ParsePKCS1PrivateKey(block.Bytes)
-	case "EC PRIVATE KEY":
-		key, err = x509.ParseECPrivateKey(block.Bytes)
-	case "PRIVATE KEY":
-		key, err = x509.ParsePKCS8PrivateKey(block.Bytes)
-	default:
-		return KeyInfo{}, fmt.Errorf("unsupported key type %q", block.Type)
+	if pub := privatePublic(block); pub != nil {
+		return CryptoKeyInfo(pub), nil
 	}
-	if err != nil {
-		return KeyInfo{}, err
-	}
-	if s, ok := key.(crypto.Signer); ok {
-		return CryptoKeyInfo(s.Public()), nil
-	}
-	return KeyInfo{}, errors.New("unsupported key")
+	return KeyInfo{}, fmt.Errorf("unsupported or unreadable %s", strings.ToLower(block.Type))
 }
 
 // CryptoKeyInfo describes a Go public key (from a certificate or SSH host key).

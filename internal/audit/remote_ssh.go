@@ -174,9 +174,7 @@ func SSHChecks(target string) ([]Check, string, error) {
 				return
 			}
 			r.Note("Server version: " + ki.banner)
-			if _, n := opensshVersion(ki.banner); n > 0 {
-				checkOpenSSHVersion(r, where, ki.banner, " on that server")
-			}
+			checkOpenSSHVersion(r, where, ki.banner, " on that server")
 		}},
 		{"kex", "Key exchange", server(func(_ context.Context, r *Reporter) {
 			s := scope

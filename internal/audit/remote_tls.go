@@ -63,17 +63,11 @@ func (t tlsTarget) handshake(ctx context.Context, cfg *tls.Config) (*tls.Connect
 // allSuites is every cipher suite Go knows, insecure ones included, so the
 // probe can see what the server accepts.
 func allSuites() []uint16 {
-	var ids []uint16
-	for _, s := range tls.CipherSuites() {
-		ids = append(ids, s.ID)
-	}
-	for _, s := range tls.InsecureCipherSuites() {
-		ids = append(ids, s.ID)
-	}
-	return ids
+	return suitesWhere(func(*tls.CipherSuite) bool { return true })
 }
 
-// suitesWhere picks cipher suites by name.
+// suitesWhere returns the cipher suites, insecure ones included, that pred
+// accepts.
 func suitesWhere(pred func(*tls.CipherSuite) bool) []uint16 {
 	var ids []uint16
 	for _, s := range append(tls.CipherSuites(), tls.InsecureCipherSuites()...) {

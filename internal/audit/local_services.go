@@ -397,7 +397,8 @@ func ownerText(l listener) string {
 	if l.proc != "" {
 		return " — " + l.proc
 	}
-	port, _ := strconv.Atoi(l.addr[strings.LastIndex(l.addr, ":")+1:])
+	_, p, _ := net.SplitHostPort(l.addr)
+	port, _ := strconv.Atoi(p)
 	if usual, ok := usualTLSPorts[port]; ok {
 		return " — program not visible; this port is usually " + usual
 	}
@@ -406,10 +407,14 @@ func ownerText(l listener) string {
 
 // speaksTLS reports whether a TLS handshake succeeds at addr.
 func speaksTLS(ctx context.Context, addr string, timeout time.Duration) bool {
-	t := tlsTarget{host: strings.Trim(addr[:strings.LastIndex(addr, ":")], "[]"), addr: addr, timeout: timeout}
+	host, _, _ := net.SplitHostPort(addr)
+	t := tlsTarget{host: host, addr: addr, timeout: timeout}
 	_, err := t.handshake(ctx, &tls.Config{MinVersion: tls.VersionTLS10, CipherSuites: allSuites()})
 	return err == nil
 }
+
+// maxTLSServices caps how many local TLS services get the full check.
+const maxTLSServices = 40
 
 // checkServices is the "Listening TLS services" check: it finds which
 // local ports speak TLS and runs the website checks on them.
@@ -447,17 +452,16 @@ func (e *sysEnv) checkServices(ctx context.Context, r *Reporter) {
 	wg.Wait()
 	describeOwners(ctx, ls)
 
-	n := 0
+	n := 0 // TLS services found
 	for i, l := range ls {
 		if !isTLS[i] || ctx.Err() != nil {
 			continue
 		}
-		if n++; n > 40 {
-			r.Note("Stopped after 40 TLS services.")
-			break
+		if n++; n > maxTLSServices {
+			continue
 		}
 		where := l.addr + ownerText(l)
-		host := strings.Trim(l.addr[:strings.LastIndex(l.addr, ":")], "[]")
+		host, _, _ := net.SplitHostPort(l.addr)
 		p := &tlsProbe{t: tlsTarget{host: host, addr: l.addr, timeout: 3 * time.Second}, where: where}
 		if err := p.connect(ctx); err != nil {
 			continue
@@ -468,6 +472,9 @@ func (e *sysEnv) checkServices(ctx context.Context, r *Reporter) {
 		p.cert(r, false)
 	}
 	msg := fmt.Sprintf("Checked %d listening ports; %d use TLS.", len(ls), n)
+	if n > maxTLSServices {
+		msg += fmt.Sprintf(" Only the first %d were audited.", maxTLSServices)
+	}
 	if !e.admin && runtime.GOOS != "windows" {
 		msg += " Run as administrator to see which program owns each port."
 	}

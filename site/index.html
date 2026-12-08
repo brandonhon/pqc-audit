@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>PQC Audit: find the cryptography a quantum computer will break</title>
-<meta name="description" content="A free, open-source post-quantum cryptography audit for your computer, SSH servers and websites. It follows NSA's CNSA 2.0 guidance and says exactly what to change. One binary for Linux, macOS and Windows.">
+<meta name="description" content="A free, open-source post-quantum cryptography audit for your computer, SSH servers and websites. It follows NSA's CNSA 2.0 guidance. One binary for Linux, macOS and Windows.">
 <link rel="canonical" href="https://brandonhon.github.io/pqc-audit/">
 <meta name="color-scheme" content="dark light">
 <meta name="theme-color" content="#151B26" media="(prefers-color-scheme: dark)">
@@ -37,7 +37,7 @@
       "license": "https://www.apache.org/licenses/LICENSE-2.0",
       "applicationCategory": "SecurityApplication",
       "operatingSystem": "Linux, macOS, Windows",
-      "description": "Finds quantum-vulnerable cryptography on a computer, SSH servers and websites, following NSA's CNSA 2.0 guidance, and says exactly what to change.",
+      "description": "Finds quantum-vulnerable cryptography on a computer, SSH servers and websites, following NSA's CNSA 2.0 guidance.",
       "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" },
       "screenshot": "https://brandonhon.github.io/pqc-audit/img/summary-dark.webp"
     },
@@ -46,28 +46,43 @@
       "mainEntity": [
         {
           "@type": "Question",
-          "name": "What does PQC Audit check?",
-          "acceptedAnswer": { "@type": "Answer", "text": "On your computer: OpenSSH, the SSH server and client, SSH keys and known hosts, git signing and remotes, TLS libraries and runtimes, server TLS settings for nginx, Apache, HAProxy, Caddy, Traefik, Postfix, Dovecot, PostgreSQL and MySQL, listening TLS services, VPN and IPsec, certificates and keys on disk, package and firmware signing keys, GPG, age and SOPS, and Kerberos. Remotely: an SSH server's key exchange and host keys, and a website's TLS versions, post-quantum groups, cipher suites and certificate." }
+          "name": "What is post-quantum cryptography?",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "Algorithms built to resist a large quantum computer, which would break RSA, elliptic-curve keys and Diffie-Hellman. NIST has standardized ML-KEM for key exchange and ML-DSA for signatures, and NSA's CNSA 2.0 names them for national security systems."
+          }
         },
         {
           "@type": "Question",
-          "name": "What is \"harvest now, decrypt later\"?",
-          "acceptedAnswer": { "@type": "Answer", "text": "An attacker can record encrypted traffic today and decrypt it once a large quantum computer exists. Key exchange is the part at risk, so PQC Audit rates a connection without post-quantum key exchange (such as ML-KEM) as must fix." }
+          "name": "Why is ML-KEM-768 \"plan for later\" on a website?",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "CNSA 2.0 calls for ML-KEM-1024. A site that offers X25519MLKEM768 is already protected against harvest-now attacks, so it passes the post-quantum check, and the 1024 requirement is noted for later."
+          }
         },
         {
           "@type": "Question",
-          "name": "Does PQC Audit log in to servers or send data anywhere?",
-          "acceptedAnswer": { "@type": "Answer", "text": "No. It reads an SSH server's key exchange offer and host keys without logging in, and it only connects to the servers you choose to scan. It listens on loopback only and sends no telemetry." }
+          "name": "Do I need to run it as root?",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "No, but as root (or administrator) it also reads sshd -T and every user's keys. Without it, it checks what your account can read and says what it skipped."
+          }
         },
         {
           "@type": "Question",
-          "name": "Can I run PQC Audit in CI or from cron?",
-          "acceptedAnswer": { "@type": "Answer", "text": "Yes. pqc-audit scan runs without a browser and exits 1 when something must be fixed. It writes text, PDF, CSV, JSON, Markdown or a CycloneDX 1.6 cryptography bill of materials." }
+          "name": "Does it log in to servers or send data anywhere?",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "No. It reads an SSH server's key exchange offer and host keys without logging in, and connects only to the servers you choose. It sends no telemetry."
+          }
         },
         {
           "@type": "Question",
-          "name": "Is PQC Audit free?",
-          "acceptedAnswer": { "@type": "Answer", "text": "Yes. It is open source under the Apache License 2.0." }
+          "name": "Is it free?",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "Yes, under the Apache License 2.0. Bug reports and contributions are welcome on GitHub."
+          }
         }
       ]
     }
@@ -124,8 +139,8 @@
       <p>NSA's December 2026 advisory tells owners of national security systems to move to CNSA&nbsp;2.0 now. PQC Audit uses it as the target and CNSA&nbsp;1.0 as the floor in the meantime.</p>
     </div>
     <div>
-      <h3>It hides in many places</h3>
-      <p>SSH configs, keys in odd folders, VPN peers, database TLS, package signing keys, Secure Boot. PQC Audit looks in all of them so you don't have to know where to start.</p>
+      <h3>Many places to look</h3>
+      <p>SSH configs, keys outside ~/.ssh, VPN peers, database TLS, package signing keys, Secure Boot. PQC Audit checks each of them.</p>
     </div>
   </div>
 </section>
@@ -133,7 +148,7 @@
 <section class="feature" aria-labelledby="f1">
   <div class="feature-text">
     <h2 id="f1">Clear findings, worst first</h2>
-    <p>Findings are grouped by severity and merged across places, so one fix shows up once. Each says why it matters, whether you can fix it or someone else must (a certificate authority, a package publisher, a vendor), and the exact change to make.</p>
+    <p>Findings are grouped by severity and merged across places, so one fix shows up once. Each says why it matters, whether you can fix it or someone else must (a certificate authority, a package publisher, a vendor), and the fix.</p>
     <ul class="ticks">
       <li>Results stream in as each check finishes</li>
       <li>Filter by path, host or issue</li>
@@ -236,7 +251,7 @@ pqc-audit scan -f hosts.txt -format cbom -o inventory.cdx.json tls</code></pre>
 </section>
 
 <section class="private" aria-labelledby="priv-title">
-  <h2 id="priv-title">Private by design</h2>
+  <h2 id="priv-title">Privacy</h2>
   <ul class="priv-grid">
     <li><strong>Local only.</strong> It listens on loopback and opens a private link. A random token guards the API, and requests for any other host name are refused.</li>
     <li><strong>No telemetry.</strong> The page loads nothing from outside. The only connections out are to the servers you choose to scan.</li>
@@ -300,7 +315,7 @@ chmod +x pqc-audit-*
 </main>
 
 <footer class="foot">
-  <p>PQC Audit is open source under the <a href="https://github.com/brandonhon/pqc-audit/blob/main/LICENSE">Apache License 2.0</a>. · <a href="https://github.com/brandonhon/pqc-audit/releases">Releases</a> · <a href="https://github.com/brandonhon/pqc-audit/blob/main/SECURITY.md">Report a security issue</a></p>
+  <p>PQC Audit is open source under the <a href="https://github.com/brandonhon/pqc-audit/blob/main/LICENSE">Apache License 2.0</a> · <a href="https://github.com/brandonhon/pqc-audit/releases">Releases</a> · <a href="https://github.com/brandonhon/pqc-audit/blob/main/SECURITY.md">Report a security issue</a></p>
   <p class="fine">Screenshots show scans of public test hosts (badssl.com and Cloudflare's post-quantum research server).</p>
 </footer>
 

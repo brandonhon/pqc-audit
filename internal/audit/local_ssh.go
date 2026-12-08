@@ -8,12 +8,9 @@ import (
 	"os/user"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 )
-
-// ---------------------------------------------------------------------------
-// ssh_config / sshd_config reading
-// ---------------------------------------------------------------------------
 
 // cfgLine is one setting from an OpenSSH config file.
 type cfgLine struct {
@@ -129,10 +126,6 @@ func first(m map[string][]string, k string) string {
 	return ""
 }
 
-// ---------------------------------------------------------------------------
-// Key reporting
-// ---------------------------------------------------------------------------
-
 // planKeysTitle groups every quantum-vulnerable but acceptable SSH key.
 const planKeysTitle = "Keys that are fine today but not quantum-safe"
 
@@ -156,6 +149,17 @@ func (e *sysEnv) newKeyCmd(file string) string {
 	return s
 }
 
+// sshdReload is the command that applies a changed sshd_config.
+func sshdReload() string {
+	if runtime.GOOS == "windows" {
+		return "Restart-Service sshd"
+	}
+	return "sshd -t && systemctl reload sshd"
+}
+
+// defaultAuthKeysFiles is sshd's AuthorizedKeysFile default.
+var defaultAuthKeysFiles = []string{".ssh/authorized_keys", ".ssh/authorized_keys2"}
+
 // keyFixText gives the title and fix for a key below the CNSA 1.0 floor.
 func (e *sysEnv) keyFixText(ctx string, k KeyInfo) (string, string) {
 	switch ctx {
@@ -163,10 +167,7 @@ func (e *sysEnv) keyFixText(ctx string, k KeyInfo) (string, string) {
 		return "Weak key allowed to log in (authorized_keys)",
 			"Ask the key's owner for a new key (ssh-keygen -t ecdsa -b 384), add it to the file, then delete the old line."
 	case "host":
-		reload := "sshd -t && systemctl reload sshd"
-		if runtime.GOOS == "windows" {
-			reload = "Restart-Service sshd"
-		}
+		reload := sshdReload()
 		ed := filepath.Join(e.sshConfDir, "ssh_host_ed25519_key")
 		rsaKey := filepath.Join(e.sshConfDir, "ssh_host_rsa_key")
 		switch k.Family {
@@ -260,10 +261,6 @@ func (e *sysEnv) checkKeyFile(r *Reporter, ctx, path string) {
 	}
 }
 
-// ---------------------------------------------------------------------------
-// Checks
-// ---------------------------------------------------------------------------
-
 // checkVersions is the "OpenSSH version" check.
 func (e *sysEnv) checkVersions(ctx context.Context, r *Reporter) {
 	if e.ssh == "" && e.sshd == "" {
@@ -290,10 +287,7 @@ func (e *sysEnv) checkSSHServer(ctx context.Context, r *Reporter) {
 		return
 	}
 	lines, ferr := readSSHConf(cfgPath, e.sshConfDir, 0)
-	reload := "sshd -t && systemctl reload sshd"
-	if runtime.GOOS == "windows" {
-		reload = "Restart-Service sshd"
-	}
+	reload := sshdReload()
 	s := algScope{who: "SSH server", ordered: true, recKex: e.recKex, after: reload,
 		howTo: "Set this in " + cfgPath + " (replacing the line shown, if any):"}
 
@@ -383,7 +377,7 @@ func (e *sysEnv) checkSSHServer(ctx context.Context, r *Reporter) {
 	// AuthorizedKeysFile decides which files the SSH keys check reads.
 	e.authKeysFiles = strings.Fields(first(cfg, "authorizedkeysfile"))
 	if len(e.authKeysFiles) == 0 {
-		e.authKeysFiles = []string{".ssh/authorized_keys", ".ssh/authorized_keys2"}
+		e.authKeysFiles = defaultAuthKeysFiles
 	}
 	e.checkMatchBlocks(r, s, lines)
 
@@ -515,7 +509,7 @@ func (e *sysEnv) checkSSHClient(ctx context.Context, r *Reporter) {
 					continue
 				}
 			}
-			if !contains(e.keyUses[idf], "Host "+h) {
+			if !slices.Contains(e.keyUses[idf], "Host "+h) {
 				e.keyUses[idf] = append(e.keyUses[idf], "Host "+h)
 			}
 			if !strings.HasPrefix(idf, sshDir) && !extra[idf] {
@@ -541,15 +535,6 @@ func (e *sysEnv) checkSSHClient(ctx context.Context, r *Reporter) {
 var skipSSHFiles = map[string]bool{
 	"config": true, "authorized_keys": true, "authorized_keys2": true, "environment": true,
 	"rc": true, "allowed_signers": true,
-}
-
-func contains(list []string, v string) bool {
-	for _, x := range list {
-		if x == v {
-			return true
-		}
-	}
-	return false
 }
 
 // checkPrivateKeyFile rates a private key that has no .pub next to it.
@@ -581,7 +566,7 @@ func (e *sysEnv) checkSSHKeys(ctx context.Context, r *Reporter) {
 	total := 0
 	authFiles := e.authKeysFiles
 	if len(authFiles) == 0 {
-		authFiles = []string{".ssh/authorized_keys", ".ssh/authorized_keys2"}
+		authFiles = defaultAuthKeysFiles
 	}
 	seenAuth := map[string]bool{}
 	for _, u := range e.users {

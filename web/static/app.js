@@ -192,7 +192,6 @@ async function api(path, opts = {}) {
 // ---------------------------------------------------------------------------
 let kind = "local";
 
-// setMode switches between this computer, SSH servers and websites.
 function setMode(k) {
   kind = k;
   const m = MODES[k];
@@ -389,7 +388,7 @@ function startSession(targets) {
     targets,
     multi: targets.length > 1,
     runs: targets.map(() => []), // raw events per target
-    groups: new Map(), // sev|title -> {whereList, meta, n, more}
+    groups: new Map(), // sev|title -> finding (see addFinding)
     places: new Set(), // sev|title|where, for comparing with the last audit
     counts: { fix: 0, review: 0, plan: 0, pass: 0 },
     planPlaces: 0,
@@ -549,7 +548,6 @@ function bump(sev, i, checkId, key) {
 function addFinding(i, ev) {
   const key = ev.sev + "|" + ev.title;
   let g = session.groups.get(key);
-  if (!g) lattice.add(ev.sev);
   const sec = session.sections[ev.sev];
   if (!g) {
     const id = "f" + session.groups.size;
@@ -583,6 +581,7 @@ function addFinding(i, ev) {
     });
     session.groups.set(key, g);
     session.counts[ev.sev]++;
+    lattice.add(ev.sev);
     sec.count.textContent = String(sec.list.children.length);
     renderTally();
   }
@@ -617,7 +616,6 @@ function stable(where) {
   return where.replace(/\d{4}-\d\d-\d\dT[\d:.]+(Z|[+-]\d\d:\d\d)?/g, "");
 }
 
-// codeBlock shows a command with a Copy button.
 function codeBlock(src) {
   const btn = h("button", { type: "button", class: "copy", text: "Copy" });
   btn.addEventListener("click", async () => {
@@ -707,7 +705,6 @@ function markDone(row, failure) {
   else status.className = "st empty";
   if (failure) {
     chips.replaceChildren();
-    row.li.querySelector(".failure")?.remove();
     row.li.append(h("span", { class: "failure", text: "Could not be checked: " + sentence(failure) }));
     return;
   }
@@ -736,7 +733,6 @@ function checkState(i, ev) {
   }
 }
 
-// updateProgress shows how many checks (or targets) are done.
 function updateProgress() {
   const done = session.multi ? session.done : session.checksDone;
   const total = session.multi ? session.targets.length : session.total;
@@ -747,11 +743,12 @@ function updateProgress() {
   $("#checks-bar").hidden = done >= total;
 }
 
-// targetDone marks one target finished in a multi-target audit.
+// targetDone counts a target as finished; in a multi-target audit it also
+// marks the target's row.
 function targetDone(i) {
   session.done++;
-  if (session.multi) updateProgress();
   if (session.multi) {
+    updateProgress();
     const row = session.checks.get(String(i));
     if (row) markDone(row, session.failed.get(i));
   }
@@ -853,7 +850,7 @@ const SITE_COLUMNS = {
       const kx = proto.keyExchange || [];
       const mlkem = kx.find((k) => k.includes("mlkem")), sntrup = kx.find((k) => k.includes("sntrup"));
       const hostKeys = assets.filter((a) => a.kind === "key").map(keyCell);
-      const worst = ["fix", "review", "plan", "pass"].find((s) => hostKeys.some((c) => c.state === s)) || "review";
+      const worst = SEVS.find((s) => hostKeys.some((c) => c.state === s)) || "review";
       const banner = (proto.versions || [""])[0].replace(/^SSH-2\.0-/, "");
       return [
         mlkem ? cell("pass", mlkem.replace(/-sha\d+$/, "")) : sntrup ? cell("review", "sntrup761 only") : cell("fix", "No"),
@@ -886,7 +883,6 @@ function siteRows() {
       i,
       name: start?.target || session.targets[i],
       fix: fixTitles.size,
-      unreachable,
       checked: !missing && !unreachable,
       cells: missing ? spec.names.map((_, k) => cell("none", k ? "" : "Not checked: " + missing))
         : unreachable ? spec.names.map((_, k) => cell("review", k ? "" : "Could not connect"))
@@ -907,7 +903,7 @@ function renderSiteView() {
     return;
   }
   const checked = rows.filter((r) => r.checked);
-  if (session.site == null) session.site = rows[0]?.i;
+  if (session.site == null) session.site = rows[0].i;
   const sel = rows.find((r) => r.i === session.site) || rows[0];
   const cellEl = (c) => h("td", {}, h("span", { class: "cell" }, c.state === "none" ? null : icon(c.state), h("span", { text: c.text })));
   const table = h("table", { class: "site-grid" },
@@ -934,7 +930,6 @@ function renderSiteView() {
   $("#site-view").replaceChildren(h("div", { class: "grid-wrap" }, table), detail);
 }
 
-// setView switches between By issue and By site.
 function setView(v) {
   for (const b of document.querySelectorAll("[data-view]")) b.setAttribute("aria-pressed", String(b.dataset.view === v));
   $("#groups").hidden = v !== "issue";
@@ -946,9 +941,8 @@ function setView(v) {
 
 // After a multi-target scan the side list shows the targets worst first.
 function sortTargetList() {
-  const items = [...session.checks.entries()].map(([k, row]) => ({ row, fix: row.sevs.fix, review: row.sevs.review, k }));
-  items.sort((a, b) => b.fix - a.fix || b.review - a.review);
-  $("#checks").replaceChildren(...items.map((x) => x.row.li));
+  const rows = [...session.checks.values()].sort((a, b) => b.sevs.fix - a.sevs.fix || b.sevs.review - a.sevs.review);
+  $("#checks").replaceChildren(...rows.map((r) => r.li));
   $("#checks-title").textContent = `${MODES[session.kind].label}, worst first`;
 }
 
@@ -1088,8 +1082,8 @@ function setRunning(on) {
   if (!on) updateRunLabel();
 }
 
-// runOne streams one target's audit into the session. It returns true if
-// the audit finished, false if it was stopped.
+// runOne streams one target's audit into the session. It throws if the
+// audit can't start, is stopped, or the stream ends early.
 async function runOne(i, target) {
   const body = { kind: session.kind, target, options: { gitRemotes: session.kind === "local" && $("#git-remotes").checked } };
   const res = await api("api/scan", { method: "POST", body: JSON.stringify(body), signal: controller.signal });
@@ -1134,7 +1128,6 @@ async function runOne(i, target) {
   handle(buf + dec.decode());
   if (!finished) throw new Error("The connection to PQC Audit closed before this audit finished.");
   targetDone(i);
-  return finished;
 }
 
 // scan runs an audit of every address, up to PARALLEL at a time. A target
@@ -1211,7 +1204,6 @@ async function quit() {
     h("p", { text: "You can close this tab. Run pqc-audit again to start a new audit." })));
 }
 
-// ---------------------------------------------------------------------------
 document.addEventListener("DOMContentLoaded", () => {
   syncThemeButtons();
   for (const b of document.querySelectorAll("[data-set-theme]")) b.addEventListener("click", () => setTheme(b.dataset.setTheme));

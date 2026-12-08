@@ -7,13 +7,10 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 )
-
-// ---------------------------------------------------------------------------
-// GPG
-// ---------------------------------------------------------------------------
 
 // checkGPG rates the secret keys in the user's GnuPG keyring. Their uid
 // line comes after the key lines, so keys are held until it is read.
@@ -105,15 +102,13 @@ func gpgKeyInfo(algo string, bits int, curve string) KeyInfo {
 	switch algo {
 	case "1", "2", "3":
 		return KeyInfo{Family: "RSA", Bits: bits}
-	case "16", "20":
-		return KeyInfo{Family: "DSA"} // ElGamal: same treatment as DSA
-	case "17":
+	case "16", "17", "20":
 		return KeyInfo{Family: "DSA"}
 	case "18", "19":
 		switch {
 		case strings.Contains(curve, "25519"), strings.Contains(curve, "448"):
 			return KeyInfo{Family: "ED25519"}
-		case strings.Contains(curve, "p256"), strings.Contains(curve, "256"):
+		case strings.Contains(curve, "256"):
 			return KeyInfo{Family: "ECDSA", Curve: "P-256"}
 		case strings.Contains(curve, "384"):
 			return KeyInfo{Family: "ECDSA", Curve: "P-384"}
@@ -125,10 +120,6 @@ func gpgKeyInfo(algo string, bits int, curve string) KeyInfo {
 	}
 	return KeyInfo{Family: "UNKNOWN", Name: "algorithm " + algo + " " + curve}
 }
-
-// ---------------------------------------------------------------------------
-// TLS libraries and system policy
-// ---------------------------------------------------------------------------
 
 var (
 	leadingDigits = regexp.MustCompile(`^\d+`)
@@ -260,7 +251,7 @@ func (e *sysEnv) checkJava(ctx context.Context, r *Reporter) {
 		disabled := javaSecurityProp(string(b), "jdk.tls.disabledAlgorithms")
 		var allowed []string
 		for _, v := range []string{"SSLv3", "TLSv1", "TLSv1.1"} {
-			if !contains(splitVals(strings.ReplaceAll(disabled, ",", " ")), v) {
+			if !slices.Contains(splitVals(strings.ReplaceAll(disabled, ",", " ")), v) {
 				allowed = append(allowed, v)
 			}
 		}
@@ -285,10 +276,6 @@ func javaSecurityProp(text, key string) string {
 	}
 	return ""
 }
-
-// ---------------------------------------------------------------------------
-// Kerberos
-// ---------------------------------------------------------------------------
 
 // krbEnctypes finds the krb5.conf settings that choose encryption types.
 var krbEnctypes = regexp.MustCompile(`(?i)^\s*(allow_weak_crypto|permitted_enctypes|default_tkt_enctypes|default_tgs_enctypes|supported_enctypes)\s*=\s*(.+)$`)

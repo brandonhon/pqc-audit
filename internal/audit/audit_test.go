@@ -17,7 +17,6 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -338,15 +337,7 @@ func TestRunSummaryCountsDistinctFindings(t *testing.T) {
 
 func TestSSHServerFromConfigFiles(t *testing.T) {
 	dir := t.TempDir()
-	write := func(name, body string) {
-		t.Helper()
-		if err := os.MkdirAll(filepath.Dir(filepath.Join(dir, name)), 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o644); err != nil {
-			t.Fatal(err)
-		}
-	}
+	write := func(name, body string) { writeFile(t, filepath.Join(dir, name), body) }
 	write("sshd_config", "Include sshd_config.d/*.conf\nCiphers aes256-ctr\nMatch User bob\n  Ciphers 3des-cbc\n")
 	write("sshd_config.d/10-kex.conf", "KexAlgorithms curve25519-sha256\nMACs +hmac-md5\n")
 	p256, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)

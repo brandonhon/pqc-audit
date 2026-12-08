@@ -60,6 +60,18 @@ type Summary struct {
 	Elapsed string `json:"elapsed"`
 }
 
+// Count adds one issue of severity sev. Passes are counted separately.
+func (s *Summary) Count(sev Severity) {
+	switch sev {
+	case Fix:
+		s.Fix++
+	case Review:
+		s.Review++
+	case Plan:
+		s.Plan++
+	}
+}
+
 // Check is one part of an audit, such as "SSH server settings".
 type Check struct {
 	ID    string
@@ -159,14 +171,7 @@ func Run(ctx context.Context, kind, target string, checks []Check, emit func(Eve
 
 	s := Summary{Pass: r.passes, Elapsed: time.Since(start).Round(100 * time.Millisecond).String()}
 	for _, sev := range r.groups {
-		switch sev {
-		case Fix:
-			s.Fix++
-		case Review:
-			s.Review++
-		case Plan:
-			s.Plan++
-		}
+		s.Count(sev)
 	}
 	// A cancelled audit sends no "done": readers then know it is incomplete.
 	if ctx.Err() == nil {

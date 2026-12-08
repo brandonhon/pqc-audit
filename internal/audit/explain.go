@@ -82,7 +82,7 @@ var explanations = []explanation{
 	{"SOPS secrets encrypted to classical age keys", "Encrypted files in git can be copied today and decrypted once a quantum computer exists.", WhoYou},
 
 	{"Certificate has expired", "Clients reject it, or worse, users learn to click through warnings.", WhoYou},
-	{"Certificate expires within 30 days", "Renew it soon, and move to a P-384 key while you do.", WhoYou},
+	{"Certificate expires within 30 days", "An expired certificate breaks every client that connects.", WhoYou},
 	{"Certificate is not trusted", "Clients can't verify who they're talking to.", WhoYou},
 	{"Certificate signed with SHA-1 or MD5", "SHA-1 and MD5 signatures can be forged.", WhoYou},
 	{"Weak ", whyFloor, WhoYou}, // every other "Weak … key" finding

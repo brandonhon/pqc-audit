@@ -153,11 +153,9 @@ func run(addr string, noBrowser bool, idleQuit time.Duration) error {
 	if err != nil {
 		return err
 	}
-	port := ln.Addr().(*net.TCPAddr).Port
-	base := "http://127.0.0.1:" + strconv.Itoa(port) + "/"
-	if tcp := ln.Addr().(*net.TCPAddr); tcp.IP.To4() == nil {
-		base = "http://[::1]:" + strconv.Itoa(port) + "/"
-	}
+	tcp := ln.Addr().(*net.TCPAddr)
+	port := tcp.Port
+	base := "http://" + net.JoinHostPort(tcp.IP.String(), strconv.Itoa(port)) + "/"
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()

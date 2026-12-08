@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -123,7 +124,7 @@ func (e *sysEnv) checkGitConfig(r *Reporter, path, label string, cfg map[string]
 			continue
 		}
 		for _, u := range urls {
-			if h := sshHostFromURL(u); h != "" && !contains(e.gitHosts[h], path) {
+			if h := sshHostFromURL(u); h != "" && !slices.Contains(e.gitHosts[h], path) {
 				e.gitHosts[h] = append(e.gitHosts[h], path)
 			}
 		}
@@ -279,7 +280,6 @@ func (e *sysEnv) checkGitRemotes(ctx context.Context, r *Reporter) {
 	var wg sync.WaitGroup
 	sem := make(chan struct{}, 8)
 	for i, alias := range aliases {
-		// Resolve ssh config aliases (Host gitlab -> HostName/Port).
 		// Resolve ssh config aliases (Host gitlab -> HostName/Port). A port
 		// written in the remote's URL wins over the config's.
 		name, port := alias, ""

@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"os/signal"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
@@ -166,11 +167,11 @@ func runScan(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	if len(pos) == 0 {
 		return usage("say what to scan: local, ssh or tls")
 	}
-	kind := map[string]string{"local": "local", "ssh": "ssh", "tls": "tls", "website": "tls", "web": "tls", "https": "tls"}[pos[0]]
+	kind := map[string]string{"local": "local", "ssh": "ssh", "tls": "tls"}[pos[0]]
 	if kind == "" {
 		return usage(fmt.Sprintf("unknown scan type %q: use local, ssh or tls", pos[0]))
 	}
-	if !contains(report.Formats, o.format) && o.format != "md" {
+	if !slices.Contains(report.Formats, o.format) {
 		return usage(fmt.Sprintf("unknown format %q: use %s", o.format, strings.Join(report.Formats, ", ")))
 	}
 	if f, ok := stdout.(*os.File); o.format == "pdf" && o.out == "" && ok && isTerminal(f) {
@@ -187,7 +188,7 @@ func runScan(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		if err != nil {
 			return usage(err.Error())
 		}
-		targets = append(targets, splitTargets(string(b))...)
+		targets = append(targets, string(b))
 	}
 	targets = splitTargets(strings.Join(targets, "\n"))
 
@@ -275,7 +276,8 @@ func runScan(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	}
 	bw := bufio.NewWriter(w)
 	if err := report.Write(bw, rep, o.format, report.TextOptions{Color: color, Verbose: o.verbose}); err != nil {
-		return usage(err.Error())
+		_, _ = fmt.Fprintln(stderr, "pqc-audit scan:", err)
+		return exitUsage
 	}
 	if err := bw.Flush(); err != nil {
 		_, _ = fmt.Fprintln(stderr, "pqc-audit scan:", err)
@@ -304,13 +306,4 @@ func runScan(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		}
 	}
 	return exitOK
-}
-
-func contains(list []string, v string) bool {
-	for _, x := range list {
-		if x == v {
-			return true
-		}
-	}
-	return false
 }

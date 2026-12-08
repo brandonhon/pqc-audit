@@ -20,6 +20,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -478,7 +479,7 @@ func TestMatchBlockPubkeyAlgorithms(t *testing.T) {
 	if !found {
 		t.Errorf("Match block not checked: %+v", evs)
 	}
-	if !contains(e.authKeysFiles, "/etc/ssh/keys/%u") {
+	if !slices.Contains(e.authKeysFiles, "/etc/ssh/keys/%u") {
 		t.Errorf("Match AuthorizedKeysFile not recorded: %v", e.authKeysFiles)
 	}
 }

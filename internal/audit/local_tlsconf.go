@@ -383,10 +383,8 @@ func (e *sysEnv) checkServerTLS(ctx context.Context, r *Reporter) {
 	}
 }
 
-// checkCertFile rates the first certificate in a PEM file.
-func checkCertFile(r *Reporter, path string) { checkCertFileAs(r, path, path) }
-
-// checkCertFileAs is checkCertFile with a description in place of the path.
+// checkCertFileAs rates the first certificate in a PEM file; where
+// describes it in findings (often just the path).
 func checkCertFileAs(r *Reporter, path, where string) {
 	b, err := readSmall(path, 1<<20)
 	if err != nil {

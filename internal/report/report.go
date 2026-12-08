@@ -122,14 +122,7 @@ func (run *Run) add(e audit.Event) {
 func (run *Run) recount() {
 	run.Summary = audit.Summary{Pass: len(run.Passes)}
 	for _, f := range run.Findings {
-		switch f.Severity {
-		case audit.Fix:
-			run.Summary.Fix++
-		case audit.Review:
-			run.Summary.Review++
-		case audit.Plan:
-			run.Summary.Plan++
-		}
+		run.Summary.Count(f.Severity)
 	}
 }
 

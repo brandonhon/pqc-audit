@@ -101,15 +101,6 @@ Exit status: `0` nothing must be fixed, `1` something must be fixed, `2` usage
 error, `3` a target could not be reached (and nothing must be fixed), `130`
 stopped with Ctrl+C (the report is partial).
 
-Icons for the app and a website (app icon, favicon, logos, severity icons)
-are in `assets/icons/`; see its README.
-The website is in `site/`: `make site-serve` previews it, and pushes to
-`main` publish it to GitHub Pages.
-
-`make help` lists the build, test and cross-compile targets. CI
-(`.github/workflows/ci.yml`) runs the tests on Linux, macOS and Windows,
-including the real local audit on each (`make smoke`).
-
 ## What it checks
 
 **This computer**
@@ -167,6 +158,17 @@ Keys with a post-quantum algorithm, such as OpenSSH's `mldsa44-ed25519`, pass.
 - The only outbound connections are to the servers you choose to scan, and
   to your git servers if you turn that option on. The listening-services
   check connects only to this machine.
+
+## Development
+
+Icons for the app and a website (app icon, favicon, logos, severity icons)
+are in `assets/icons/`; see its README.
+The website is in `site/`: `make site-serve` previews it, and pushes to
+`main` publish it to GitHub Pages.
+
+`make help` lists the build, test and cross-compile targets. CI
+(`.github/workflows/ci.yml`) runs the tests on Linux, macOS and Windows,
+including the real local audit on each (`make smoke`).
 
 ## License
 
