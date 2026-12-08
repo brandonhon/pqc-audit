@@ -44,15 +44,17 @@ cross: ## Build for Linux, macOS and Windows (amd64 + arm64) into dist/
 			-o $(DIST)/$(BINARY)-$$os-$$arch$$ext . || exit 1; \
 	done
 
-icons: ## Regenerate the SVG icons in assets/icons (needs python3 and fontTools)
+icons: ## Regenerate the icons in assets/icons and the Windows .exe icon (needs python3, fontTools, Pillow)
 	python3 tools/make_icons.py
+	python3 tools/make_png_icons.py
 	cp -f assets/icons/favicon.svg web/static/favicon.svg
+	go run github.com/tc-hib/go-winres@v0.3.3 simply --arch amd64,arm64 --manifest none --icon assets/icons/app.ico
 
 site: ## Assemble the website (site/ plus the icons) into dist/site
 	rm -rf $(DIST)/site
 	mkdir -p $(DIST)/site/icons
 	cp -R site/. $(DIST)/site/
-	cp assets/icons/*.svg $(DIST)/site/icons/
+	cp assets/icons/*.svg assets/icons/png/app-icon-180.png $(DIST)/site/icons/
 
 site-serve: site ## Preview the website at http://localhost:8000
 	python3 -m http.server 8000 --bind 127.0.0.1 -d $(DIST)/site
