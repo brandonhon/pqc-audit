@@ -10,6 +10,7 @@
 <meta name="theme-color" content="#151B26" media="(prefers-color-scheme: dark)">
 <meta name="theme-color" content="#EEF1F4" media="(prefers-color-scheme: light)">
 <link rel="icon" href="icons/favicon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icons/app-icon-180.png">
 <link rel="stylesheet" href="style.css">
 
 <meta property="og:type" content="website">
@@ -193,7 +194,7 @@
       <dl>
         <dt>SSH</dt><dd>OpenSSH version, server and client settings (including <code>Match</code> and every <code>Host</code>), keys, <code>authorized_keys</code>, <code>ssh-agent</code> and <code>known_hosts</code>. Every user when run as root.</dd>
         <dt>Git</dt><dd><code>core.sshCommand</code>, SSH commit signing and remotes in every repository under your home folder. Optionally, the SSH servers those remotes point at.</dd>
-        <dt>TLS</dt><dd>OpenSSL and the TLS library Python, Node and curl actually use; Java; the RHEL crypto policy and Windows Schannel. Settings for nginx, Apache, HAProxy, Caddy, Traefik, Postfix, Dovecot, PostgreSQL and MySQL. Every listening port that answers TLS.</dd>
+        <dt>TLS</dt><dd>OpenSSL and the TLS library Python, Node and curl actually use; Java; the RHEL crypto policy and Windows Schannel. Settings for nginx, Apache, HAProxy, Caddy, Traefik, Postfix, Dovecot, PostgreSQL and MySQL. Every listening port that answers TLS, with the program and service behind it.</dd>
         <dt>VPN</dt><dd>WireGuard peers without a preshared key, strongSwan and Libreswan proposals, OpenVPN settings.</dd>
         <dt>Keys on disk</dt><dd>Certificates and keys in the usual places (Let's Encrypt, Kubernetes, Docker, IPsec, libvirt, kubeconfig), the Windows certificate store and macOS keychains.</dd>
         <dt>Signing</dt><dd>APT and RPM repository keys, UEFI Secure Boot <code>db</code> and Machine Owner Keys, GPG keys.</dd>
