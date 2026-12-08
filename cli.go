@@ -24,6 +24,7 @@ const (
 	exitMustFix     = 1
 	exitUsage       = 2
 	exitUnreachable = 3
+	exitWrite       = 4   // the report could not be written
 	exitInterrupted = 130 // stopped with Ctrl+C, as shells report it
 )
 
@@ -66,6 +67,7 @@ Exit status:
   1      something must be fixed
   2      usage error
   3      a target could not be reached (and nothing must be fixed)
+  4      the report could not be written
   130    stopped with Ctrl+C; the report is partial
 
 Examples:
@@ -277,17 +279,17 @@ func runScan(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	}
 	bw := bufio.NewWriter(w)
 	if err := report.Write(bw, rep, o.format, report.TextOptions{Color: color, Verbose: o.verbose}); err != nil {
-		_, _ = fmt.Fprintln(stderr, "pqc-audit scan:", err)
-		return exitUsage
+		_, _ = fmt.Fprintln(stderr, "pqc-audit scan: could not write the report:", err)
+		return exitWrite
 	}
 	if err := bw.Flush(); err != nil {
-		_, _ = fmt.Fprintln(stderr, "pqc-audit scan:", err)
-		return exitUsage
+		_, _ = fmt.Fprintln(stderr, "pqc-audit scan: could not write the report:", err)
+		return exitWrite
 	}
 	if outFile != nil {
 		if err := outFile.Close(); err != nil {
-			_, _ = fmt.Fprintln(stderr, "pqc-audit scan:", err)
-			return exitUsage
+			_, _ = fmt.Fprintln(stderr, "pqc-audit scan: could not write the report:", err)
+			return exitWrite
 		}
 	}
 	if o.out != "" {

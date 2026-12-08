@@ -277,13 +277,18 @@ func (d *pdfDoc) write(w io.Writer, footerColor rgb) error {
 	for _, base := range []string{"Helvetica", "Helvetica-Bold", "Courier"} {
 		obj(fmt.Sprintf("<< /Type /Font /Subtype /Type1 /BaseFont /%s /Encoding /WinAnsiEncoding >>", base))
 	}
+	footer := d.footer
+	for room := textW - width(fRegular, 7.5, "Page 999 of 999") - 24; width(fRegular, 7.5, footer) > room; {
+		rs := []rune(strings.TrimSuffix(footer, "…"))
+		footer = string(rs[:len(rs)-1]) + "…"
+	}
 	for i, content := range d.pages {
 		var c bytes.Buffer
 		c.Write(content)
 		page := fmt.Sprintf("Page %d of %d", i+1, n)
 		fy := margin - 22
 		fmt.Fprintf(&c, "BT /F1 7.5 Tf %.3f %.3f %.3f rg %.2f %.2f Td %s Tj ET\n",
-			footerColor[0], footerColor[1], footerColor[2], margin, fy, pdfString(encode(d.footer)))
+			footerColor[0], footerColor[1], footerColor[2], margin, fy, pdfString(encode(footer)))
 		fmt.Fprintf(&c, "BT /F1 7.5 Tf %.3f %.3f %.3f rg %.2f %.2f Td %s Tj ET\n",
 			footerColor[0], footerColor[1], footerColor[2], pageW-margin-width(fRegular, 7.5, page), fy, pdfString(encode(page)))
 		obj(fmt.Sprintf("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 %.0f %.0f] /Resources << /Font << /F1 3 0 R /F2 4 0 R /F3 5 0 R >> >> /Contents %d 0 R >>",

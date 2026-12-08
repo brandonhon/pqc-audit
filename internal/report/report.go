@@ -67,7 +67,9 @@ func New(version, host string) *Report {
 
 // AddRun builds a run from one target's events, in order.
 func (rep *Report) AddRun(events []audit.Event) *Run {
-	run := &Run{byKey: map[string]*Finding{}, byCheck: map[string]*CheckResult{}}
+	// Empty lists, not nil, so JSON has [] rather than null.
+	run := &Run{Checks: []*CheckResult{}, Findings: []*Finding{}, Passes: []Pass{}, Assets: []audit.Asset{},
+		byKey: map[string]*Finding{}, byCheck: map[string]*CheckResult{}}
 	for _, e := range events {
 		run.add(e)
 	}

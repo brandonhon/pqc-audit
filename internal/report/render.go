@@ -141,7 +141,7 @@ func Text(w io.Writer, rep *Report, o TextOptions) error {
 		fmt.Fprintln(&b)
 	}
 	if len(rep.Runs) > 1 {
-		t := rep.Totals()
+		t := issueCounts(rep) // distinct issues, as in the PDF and the app
 		fmt.Fprintln(&b, line)
 		fmt.Fprintf(&b, "%d targets: %s, %s, %s, %s\n", len(rep.Runs),
 			c(color[audit.Fix], fmt.Sprintf("%d must fix", t.Fix)), c(color[audit.Review], fmt.Sprintf("%d should review", t.Review)),

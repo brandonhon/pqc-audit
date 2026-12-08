@@ -228,7 +228,7 @@ func (s *server) report(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 		return
 	}
-	name := "pqc-audit-" + rep.Generated.Format("20060102-1504") + "." + ext
+	name := "pqc-audit-" + rep.Generated.Local().Format("20060102-1504") + "." + ext
 	ctype := map[string]string{"md": "text/markdown; charset=utf-8", "pdf": "application/pdf", "csv": "text/csv; charset=utf-8"}[ext]
 	if ctype == "" {
 		ctype = "application/json"

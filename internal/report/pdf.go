@@ -47,6 +47,7 @@ type decor struct {
 	boxX  float64 // with boxW: a fixed background box instead of padding
 	boxW  float64
 	hang  float64 // extra indent for wrapped lines, so list entries stand apart
+	keep  bool    // break by width only, keeping spaces (commands)
 }
 
 // background draws the line's background, if it has one.
@@ -63,7 +64,11 @@ func (d *pdfDoc) background(dc decor, x, w, lh float64) {
 // lines writes s wrapped to w at x, one line at a time, so a block can
 // continue on the next page with its decoration intact.
 func (d *pdfDoc) lines(st style, x, w float64, s string, dc decor) {
-	for i, l := range wrap(st.f, st.size, w-dc.hang, s) {
+	ls := wrap(st.f, st.size, w-dc.hang, s)
+	if dc.keep {
+		ls = breakWord(st.f, st.size, w-dc.hang, s)
+	}
+	for i, l := range ls {
 		lh := st.lead()
 		d.need(lh)
 		top := d.y
@@ -127,19 +132,32 @@ func verdict(rep *Report) (string, string) {
 	} else {
 		name, on = fmt.Sprintf("%d %s", len(rep.Runs), kindNoun[rep.Runs[0].Kind]), "across"
 	}
-	complete := true
+	complete, unreachable := true, 0
 	for _, r := range rep.Runs {
 		complete = complete && r.Complete
+		if r.Unreachable() {
+			unreachable++
+		}
 	}
+	var s string
 	switch {
+	case unreachable == len(rep.Runs) && len(rep.Runs) == 1:
+		return "Could not audit " + name + ".", name
+	case unreachable == len(rep.Runs):
+		return "None of the " + name + " could be checked.", name
 	case !complete:
-		return "Partial results for " + name + ".", name
+		s = "Partial results for " + name + "."
 	case t.Fix > 0:
-		return fmt.Sprintf("%d %s to fix %s %s.", t.Fix, plural(t.Fix, "thing", "things"), on, name), name
+		s = fmt.Sprintf("%d %s to fix %s %s.", t.Fix, plural(t.Fix, "thing", "things"), on, name)
 	case t.Review > 0:
-		return fmt.Sprintf("Nothing urgent %s %s. %d to review.", on, name, t.Review), name
+		s = fmt.Sprintf("Nothing urgent %s %s. %d to review.", on, name, t.Review)
+	default:
+		s = name + " meets the guidance today."
 	}
-	return name + " meets the guidance today.", name
+	if unreachable > 0 {
+		s += fmt.Sprintf(" %d of %d could not be checked.", unreachable, len(rep.Runs))
+	}
+	return s, name
 }
 
 func plural(n int, one, many string) string {
@@ -472,7 +490,7 @@ func (d *pdfDoc) findingCard(f *Finding, sev audit.Severity) {
 			code := cCode
 			d.space(2, dc)
 			for _, l := range strings.Split(p.text, "\n") {
-				d.lines(style{fMono, 7.8, cInk}, x+14, w-22, l, decor{bar: &bar, barX: margin, bg: &code, bgPad: 6})
+				d.lines(style{fMono, 7.8, cInk}, x+14, w-22, l, decor{bar: &bar, barX: margin, bg: &code, bgPad: 6, keep: true})
 			}
 			if i < len(parts)-1 {
 				d.space(4, dc)

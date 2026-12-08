@@ -29,6 +29,8 @@ const MODES = {
   },
 };
 const PARALLEL = 4; // remote targets scanned at once
+// Findings that mean a remote target was never audited.
+const UNREACHABLE = ["Could not reach the SSH server", "Could not connect over TLS"];
 const WHERE_SHOWN = 5; // places listed before "Show N more"
 const COLS = 14, ROWS = 8, GAP = 22, R = 5.5;
 
@@ -402,6 +404,7 @@ function startSession(targets) {
     site: null,
     coverage: new Set(), // notes about parts that were skipped
     failed: new Map(), // target index -> why it couldn't be checked
+    gitRemotes: kind === "local" && $("#git-remotes").checked,
     autoOpened: { plan: false, pass: false },
   };
   filter = null;
@@ -591,6 +594,9 @@ function addFinding(i, ev) {
   const place = JSON.stringify([ev.sev, ev.title, stable(ev.where)]);
   if (!ev.title.startsWith("Could not")) session.places.add(place);
   else session.unreachable = true;
+  // A remote target that couldn't be reached was not audited: count it with
+  // the failed ones, so the headline doesn't say "Nothing urgent".
+  if (session.kind !== "local" && UNREACHABLE.includes(ev.title)) session.failed.set(i, ev.where);
   const placeEl = h("li", { text: ev.where, "data-place": place, hidden: !g.expanded && g.n > WHERE_SHOWN });
   g.places.push({ el: placeEl, text: ev.where.toLowerCase() });
   g.whereList.append(placeEl);
@@ -884,7 +890,7 @@ function siteRows() {
     return {
       i,
       name: start?.target || session.targets[i],
-      fix: fixTitles.size,
+      fix: missing || unreachable ? 0 : fixTitles.size,
       checked: !missing && !unreachable,
       cells: missing ? spec.names.map((_, k) => cell("none", k ? "" : "Not checked: " + missing))
         : unreachable ? spec.names.map((_, k) => cell("review", k ? "" : "Could not connect"))
@@ -927,7 +933,7 @@ function renderSiteView() {
         const rated = checked.filter((r) => r.cells[k].state !== "none");
         return h("td", { text: rated.length ? `${rated.filter((r) => r.cells[k].state === "pass").length} of ${rated.length}` : "—" });
       }),
-      h("td", { class: "num", text: String(rows.reduce((a, r) => a + r.fix, 0)) }))));
+      h("td", { class: "num", text: String(checked.reduce((a, r) => a + r.fix, 0)) }))));
   const detail = h("section", { class: "site-detail", "aria-live": "polite" },
     h("h3", { text: sel.top.length ? `${sel.name}: change these first` : `${sel.name}: nothing to fix or review` }),
     sel.top.length ? h("ul", {}, sel.top.map((x) => h("li", {},
@@ -955,7 +961,9 @@ function sortTargetList() {
 // Comparing with the last audit of the same targets
 // ---------------------------------------------------------------------------
 function sessionKey() {
-  const targets = session.kind === "local" ? [localID] : [...session.targets].sort();
+  // The git-servers option adds places, so audits with and without it are
+  // compared separately.
+  const targets = session.kind === "local" ? [localID + (session.gitRemotes ? "|git" : "")] : [...session.targets].sort();
   return "pqc-last-" + session.kind + ":" + targets.join(",");
 }
 
@@ -1044,10 +1052,28 @@ function closeDownloadMenu(refocus) {
   if (refocus) $("#download-btn").focus();
 }
 
+// reportRuns is every target's events for a download. A target that
+// failed before sending anything gets a "could not" finding, and one that
+// never started (the scan was stopped) a bare start, so the report covers
+// the same targets as the page.
+function reportRuns() {
+  return session.runs.map((events, i) => {
+    if (events.length) return events;
+    const target = session.targets[i];
+    const start = { type: "start", kind: session.kind, target };
+    const why = session.failed.get(i);
+    if (!why) return [start];
+    const title = session.kind === "ssh" ? UNREACHABLE[0] : UNREACHABLE[1];
+    return [start,
+      { type: "finding", sev: "review", title, where: `${target} (${why})`, fix: "Check the address and try again." },
+      { type: "done", summary: { fix: 0, review: 1, plan: 0, pass: 0 } }];
+  });
+}
+
 async function exportReport(format, btn) {
   btn.disabled = true;
   try {
-    const res = await api("api/report?format=" + format, { method: "POST", body: JSON.stringify({ runs: session.runs.filter((r) => r.length) }) });
+    const res = await api("api/report?format=" + format, { method: "POST", body: JSON.stringify({ runs: reportRuns() }) });
     if (!res) return;
     if (!res.ok) {
       const body = await res.json().catch(() => ({}));
@@ -1268,6 +1294,13 @@ document.addEventListener("DOMContentLoaded", () => {
     }
   });
   document.addEventListener("click", (e) => { if (!$("#download").contains(e.target)) closeDownloadMenu(false); });
-  $("#scan-form").addEventListener("submit", (e) => { e.preventDefault(); if (controller) scan(); else scanning = scan(); });
+  $("#scan-form").addEventListener("submit", (e) => {
+    e.preventDefault();
+    // The button turns into Stop at once; the second click of a double-click
+    // would stop the scan it just started.
+    if (controller && performance.now() - session.started < 600) return;
+    if (controller) scan();
+    else scanning = scan();
+  });
   boot().catch(() => showBanner("Could not reach PQC Audit. Is it still running in the terminal?"));
 });
