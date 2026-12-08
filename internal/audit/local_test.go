@@ -18,6 +18,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -181,24 +182,95 @@ func TestListenerParsers(t *testing.T) {
 LISTEN 0 128 0.0.0.0:22 0.0.0.0:*
 LISTEN 0 511 [::]:443 [::]:* users:(("nginx",pid=9,fd=6))`
 	got := parseSS(ss)
-	want := []listener{{"127.0.0.53:53", "systemd-resolve"}, {"127.0.0.1:22", ""}, {"[::1]:443", "nginx"}}
+	want := []listener{{"127.0.0.53:53", "systemd-resolve", 1}, {"127.0.0.1:22", "", 0}, {"[::1]:443", "nginx", 9}}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("ss: got %+v", got)
 	}
 
 	proc := "  sl  local_address rem_address   st\n   0: 0100007F:1F90 00000000:0000 0A 00000000\n   1: 00000000:0016 00000000:0000 0A\n   2: 0100007F:0050 0200007F:9C40 01\n"
-	if got := parseProcNetTCP(proc); !reflect.DeepEqual(got, []listener{{"127.0.0.1:8080", ""}, {"127.0.0.1:22", ""}}) {
+	if got := parseProcNetTCP(proc); !reflect.DeepEqual(got, []listener{{addr: "127.0.0.1:8080"}, {addr: "127.0.0.1:22"}}) {
 		t.Errorf("/proc/net/tcp: got %+v", got)
 	}
 
-	lsof := "COMMAND PID USER FD TYPE DEVICE SIZE/OFF NODE NAME\nControlCe 512 me 9u IPv4 0x1 0t0 TCP *:7000 (LISTEN)\nnginx 99 me 6u IPv6 0x2 0t0 TCP [::1]:8443 (LISTEN)\n"
-	if got := parseLsof(lsof); !reflect.DeepEqual(got, []listener{{"127.0.0.1:7000", "ControlCe"}, {"[::1]:8443", "nginx"}}) {
+	lsof := "COMMAND PID USER FD TYPE DEVICE SIZE/OFF NODE NAME\nControlCenter 512 me 9u IPv4 0x1 0t0 TCP *:7000 (LISTEN)\nnginx 99 me 6u IPv6 0x2 0t0 TCP [::1]:8443 (LISTEN)\n"
+	if got := parseLsof(lsof); !reflect.DeepEqual(got, []listener{{"127.0.0.1:7000", "ControlCenter", 512}, {"[::1]:8443", "nginx", 99}}) {
 		t.Errorf("lsof: got %+v", got)
 	}
 
 	netstat := "  Proto  Local Address  Foreign Address  State  PID\n  TCP    0.0.0.0:135    0.0.0.0:0        LISTENING  1004\n  TCP    [::]:3389      [::]:0           LISTENING  1200\n  TCP    10.0.0.5:50000 1.2.3.4:443      ESTABLISHED 9\n"
-	if got := parseNetstat(netstat); !reflect.DeepEqual(got, []listener{{"127.0.0.1:135", "PID 1004"}, {"[::1]:3389", "PID 1200"}}) {
+	if got := parseNetstat(netstat); !reflect.DeepEqual(got, []listener{{"127.0.0.1:135", "", 1004}, {"[::1]:3389", "", 1200}}) {
 		t.Errorf("netstat: got %+v", got)
+	}
+}
+
+func TestLinuxOwner(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("needs symlinks, which Windows only allows with extra rights")
+	}
+	proc := t.TempDir()
+	mk := func(pid, exe, cgroup, cmdline string) {
+		dir := filepath.Join(proc, pid)
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if exe != "" {
+			if err := os.Symlink(exe, filepath.Join(dir, "exe")); err != nil {
+				t.Fatal(err)
+			}
+		}
+		_ = os.WriteFile(filepath.Join(dir, "cgroup"), []byte(cgroup), 0o644)
+		_ = os.WriteFile(filepath.Join(dir, "cmdline"), []byte(cmdline), 0o644)
+	}
+	mk("10", "/usr/sbin/nginx", "0::/system.slice/nginx.service\n", "nginx: master process")
+	mk("11", "/opt/vscode/node", "0::/user.slice/user-1000.slice/user@1000.service/app.slice/tmux.scope\n", "")
+	mk("12", "/usr/bin/docker-proxy", "0::/system.slice/docker.service\n",
+		strings.Join([]string{"/usr/bin/docker-proxy", "-proto", "tcp", "-container-ip", "172.18.0.3", "-container-port", "443", ""}, "\x00"))
+	mk("13", "", "", "") // another user's process: exe can't be read
+
+	for _, tc := range []struct {
+		pid        int
+		name, want string
+	}{
+		{10, "nginx", "nginx, service nginx.service"},
+		{11, "MainThread", "node"}, // a renamed thread; user@ is not the service
+		{12, "docker-proxy", "docker-proxy, service docker.service, forwards to container 172.18.0.3:443"},
+		{13, "postgres", "postgres"},
+		{99, "", ""},
+	} {
+		if got := linuxOwner(proc, tc.pid, tc.name); got != tc.want {
+			t.Errorf("pid %d: got %q, want %q", tc.pid, got, tc.want)
+		}
+	}
+}
+
+func TestWindowsOwner(t *testing.T) {
+	procs := parseTasklist(`"System","4","N/A"
+"svchost.exe","1048","RpcEptMapper,RpcSs"
+"svchost.exe","2200","WinRM"
+"httpd.exe","3300","N/A"
+`)
+	for pid, want := range map[int]string{
+		4:    "System: HTTP.sys, used by IIS, WinRM and other Windows web services",
+		1048: "svchost.exe, services RpcEptMapper, RpcSs",
+		2200: "svchost.exe, service WinRM",
+		3300: "httpd.exe",
+		5:    "",
+	} {
+		if got := windowsOwner(procs, pid); got != want {
+			t.Errorf("pid %d: got %q, want %q", pid, got, want)
+		}
+	}
+}
+
+func TestOwnerText(t *testing.T) {
+	for l, want := range map[listener]string{
+		{addr: "127.0.0.1:443", proc: "nginx, service nginx.service"}: " — nginx, service nginx.service",
+		{addr: "[::1]:6443"}:     " — program not visible; this port is usually the Kubernetes API",
+		{addr: "127.0.0.1:9999"}: " — program not visible",
+	} {
+		if got := ownerText(l); got != want {
+			t.Errorf("%+v: got %q, want %q", l, got, want)
+		}
 	}
 }
 

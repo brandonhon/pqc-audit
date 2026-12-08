@@ -4,10 +4,12 @@ import (
 	"bufio"
 	"context"
 	"crypto/tls"
+	"encoding/csv"
 	"encoding/hex"
 	"fmt"
 	"net"
 	"os"
+	"path/filepath"
 	"regexp"
 	"runtime"
 	"sort"
@@ -21,6 +23,7 @@ import (
 type listener struct {
 	addr string // where to connect: host:port
 	proc string // the program listening, when known
+	pid  int    // its process ID, when known (0 if not)
 }
 
 // connectAddr turns a listen address into one we can dial: wildcards
@@ -39,8 +42,8 @@ func connectAddr(host string, port int) string {
 	return net.JoinHostPort(host, strconv.Itoa(port))
 }
 
-// ssProc finds the program name in `ss -p` output.
-var ssProc = regexp.MustCompile(`users:\(\("([^"]+)"`)
+// ssProc finds the process name and ID in `ss -p` output.
+var ssProc = regexp.MustCompile(`users:\(\("([^"]+)",pid=(\d+)`)
 
 // parseSS reads `ss -Hltnp` output.
 func parseSS(out string) []listener {
@@ -62,6 +65,7 @@ func parseSS(out string) []listener {
 		li := listener{addr: connectAddr(local[:i], port)}
 		if m := ssProc.FindStringSubmatch(l); m != nil {
 			li.proc = m[1]
+			li.pid, _ = strconv.Atoi(m[2])
 		}
 		ls = append(ls, li)
 	}
@@ -98,7 +102,7 @@ func parseProcNetTCP(data string) []listener {
 	return ls
 }
 
-// parseLsof reads `lsof -nP -iTCP -sTCP:LISTEN` (macOS).
+// parseLsof reads `lsof -nP +c0 -iTCP -sTCP:LISTEN` (macOS).
 func parseLsof(out string) []listener {
 	var ls []listener
 	for _, l := range strings.Split(out, "\n")[1:] {
@@ -115,7 +119,8 @@ func parseLsof(out string) []listener {
 		if err != nil {
 			continue
 		}
-		ls = append(ls, listener{addr: connectAddr(name[:i], port), proc: f[0]})
+		pid, _ := strconv.Atoi(f[1])
+		ls = append(ls, listener{addr: connectAddr(name[:i], port), proc: f[0], pid: pid})
 	}
 	return ls
 }
@@ -133,7 +138,8 @@ func parseNetstat(out string) []listener {
 		if i < 0 || err != nil {
 			continue
 		}
-		ls = append(ls, listener{addr: connectAddr(f[1][:i], port), proc: "PID " + f[4]})
+		pid, _ := strconv.Atoi(f[4])
+		ls = append(ls, listener{addr: connectAddr(f[1][:i], port), pid: pid})
 	}
 	return ls
 }
@@ -156,7 +162,8 @@ func listListeners(ctx context.Context) ([]listener, error) {
 		}
 		return ls, nil
 	case "darwin":
-		out, err := run(ctx, "lsof", "-nP", "-iTCP", "-sTCP:LISTEN")
+		// +c0: full program names (lsof cuts them to 9 characters otherwise).
+		out, err := run(ctx, "lsof", "-nP", "+c0", "-iTCP", "-sTCP:LISTEN")
 		if err != nil && out == "" {
 			return nil, err
 		}
@@ -173,6 +180,152 @@ func listListeners(ctx context.Context) ([]listener, error) {
 		return ls, nil
 	}
 	return nil, fmt.Errorf("listing ports is not supported on %s", runtime.GOOS)
+}
+
+// linuxOwner describes the process pid for a finding: the program (from
+// /proc/PID/exe, since the name ss shows can be a renamed thread such as
+// "MainThread"), its systemd service, and for docker-proxy the container
+// it forwards to. name is what ss showed; it is used when /proc can't be
+// read. procDir is /proc, or a test directory.
+func linuxOwner(procDir string, pid int, name string) string {
+	dir := filepath.Join(procDir, strconv.Itoa(pid))
+	if exe, err := os.Readlink(filepath.Join(dir, "exe")); err == nil {
+		name = filepath.Base(strings.TrimSuffix(exe, " (deleted)"))
+	}
+	if name == "" {
+		return ""
+	}
+	parts := []string{name}
+	if b, err := os.ReadFile(filepath.Join(dir, "cgroup")); err == nil {
+		// cgroup v2: "0::/system.slice/nginx.service". Only a unit at the
+		// end of the path is the service itself; user@1000.service in the
+		// middle of a path just holds a user's session.
+		for _, line := range strings.Split(strings.TrimSpace(string(b)), "\n") {
+			path := line[strings.LastIndex(line, ":")+1:]
+			if unit := filepath.Base(path); strings.HasSuffix(unit, ".service") && !strings.HasPrefix(unit, "user@") {
+				parts = append(parts, "service "+unit)
+				break
+			}
+		}
+	}
+	if name == "docker-proxy" {
+		if b, err := os.ReadFile(filepath.Join(dir, "cmdline")); err == nil {
+			args := strings.Split(string(b), "\x00")
+			var ip, port string
+			for i := 0; i+1 < len(args); i++ {
+				switch args[i] {
+				case "-container-ip":
+					ip = args[i+1]
+				case "-container-port":
+					port = args[i+1]
+				}
+			}
+			if ip != "" && port != "" {
+				parts = append(parts, "forwards to container "+net.JoinHostPort(ip, port))
+			}
+		}
+	}
+	return strings.Join(parts, ", ")
+}
+
+// winProc is a Windows process from `tasklist /svc`.
+type winProc struct {
+	image    string
+	services string // comma-separated service names, or "" for none
+}
+
+// parseTasklist reads `tasklist /svc /fo csv /nh`:
+// "svchost.exe","1048","RpcEptMapper,RpcSs".
+func parseTasklist(out string) map[int]winProc {
+	procs := map[int]winProc{}
+	rows, err := csv.NewReader(strings.NewReader(out)).ReadAll()
+	if err != nil {
+		return procs
+	}
+	for _, f := range rows {
+		if len(f) < 3 {
+			continue
+		}
+		pid, err := strconv.Atoi(f[1])
+		if err != nil {
+			continue
+		}
+		svc := f[2]
+		if svc == "N/A" {
+			svc = ""
+		}
+		procs[pid] = winProc{image: f[0], services: svc}
+	}
+	return procs
+}
+
+// windowsOwner describes the process pid for a finding.
+func windowsOwner(procs map[int]winProc, pid int) string {
+	if pid == 4 {
+		// The kernel's HTTP server, shared by IIS, WinRM and others.
+		return "System: HTTP.sys, used by IIS, WinRM and other Windows web services"
+	}
+	p, ok := procs[pid]
+	if !ok {
+		return ""
+	}
+	switch {
+	case p.services == "":
+		return p.image
+	case strings.Contains(p.services, ","):
+		return p.image + ", services " + strings.ReplaceAll(p.services, ",", ", ")
+	default:
+		return p.image + ", service " + p.services
+	}
+}
+
+// describeOwners replaces each listener's process name with a fuller
+// description where the OS lets us read one. Process IDs are left out of
+// the text: they change on every restart, and findings are compared with
+// the last audit by their text.
+func describeOwners(ctx context.Context, ls []listener) {
+	switch runtime.GOOS {
+	case "linux":
+		for i := range ls {
+			if ls[i].pid > 0 {
+				ls[i].proc = linuxOwner("/proc", ls[i].pid, ls[i].proc)
+			}
+		}
+	case "windows":
+		out, err := run(ctx, "tasklist", "/svc", "/fo", "csv", "/nh")
+		if err != nil {
+			return
+		}
+		procs := parseTasklist(out)
+		for i := range ls {
+			ls[i].proc = windowsOwner(procs, ls[i].pid)
+		}
+	}
+}
+
+// usualTLSPorts names what usually listens on common TLS ports. It is only
+// shown when the program can't be seen (without administrator rights).
+var usualTLSPorts = map[int]string{
+	443: "HTTPS", 465: "SMTP over TLS", 636: "LDAP over TLS", 853: "DNS over TLS",
+	990: "FTP over TLS", 993: "IMAP over TLS", 995: "POP3 over TLS",
+	2376: "the Docker API", 2379: "etcd", 2380: "etcd", 3269: "the Active Directory global catalog",
+	5061: "SIP over TLS", 5986: "WinRM", 6443: "the Kubernetes API", 8200: "HashiCorp Vault",
+	8443: "HTTPS", 9200: "Elasticsearch", 10250: "the Kubernetes kubelet",
+}
+
+// ownerText is the part of a finding's place that says what listens on
+// the port, so the user knows which program to reconfigure. It follows a
+// dash, not parentheses, because the TLS checks add their own details in
+// parentheses after the place.
+func ownerText(l listener) string {
+	if l.proc != "" {
+		return " — " + l.proc
+	}
+	port, _ := strconv.Atoi(l.addr[strings.LastIndex(l.addr, ":")+1:])
+	if usual, ok := usualTLSPorts[port]; ok {
+		return " — program not visible; this port is usually " + usual
+	}
+	return " — program not visible"
 }
 
 // speaksTLS reports whether a TLS handshake succeeds at addr.
@@ -216,6 +369,7 @@ func (e *sysEnv) checkServices(ctx context.Context, r *Reporter) {
 		}(i)
 	}
 	wg.Wait()
+	describeOwners(ctx, ls)
 
 	n := 0
 	for i, l := range ls {
@@ -226,10 +380,7 @@ func (e *sysEnv) checkServices(ctx context.Context, r *Reporter) {
 			r.Note("Stopped after 40 TLS services.")
 			break
 		}
-		where := l.addr
-		if l.proc != "" {
-			where += " (" + l.proc + ")"
-		}
+		where := l.addr + ownerText(l)
 		host := strings.Trim(l.addr[:strings.LastIndex(l.addr, ":")], "[]")
 		p := &tlsProbe{t: tlsTarget{host: host, addr: l.addr, timeout: 3 * time.Second}, where: where}
 		if err := p.connect(ctx); err != nil {
