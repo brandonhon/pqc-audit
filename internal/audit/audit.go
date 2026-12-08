@@ -91,6 +91,7 @@ type Reporter struct {
 // finding reports one place where a problem was found. The same problem in
 // the same place is reported once; its reason and owner come from explain.
 func (r *Reporter) finding(sev Severity, title, where, fix string) {
+	where = capText(where)
 	k := string(sev) + "|" + title + "|" + where
 	if r.seen[k] {
 		return
@@ -108,6 +109,7 @@ func (r *Reporter) Plan(title, where, fix string)   { r.finding(Plan, title, whe
 
 // Pass reports a check that meets the guidance.
 func (r *Reporter) Pass(text string) {
+	text = capText(text)
 	k := "pass|" + text
 	if r.seen[k] {
 		return
@@ -130,7 +132,21 @@ func (r *Reporter) Asset(a Asset) {
 
 // Note is context that is neither a finding nor a pass, such as a skipped part.
 func (r *Reporter) Note(text string) {
-	r.emit(Event{Type: "note", Check: r.check, Text: text})
+	r.emit(Event{Type: "note", Check: r.check, Text: capText(text)})
+}
+
+// capText shortens text that came from scanned systems (certificate names,
+// banners, key comments). A certificate name alone can be 200 KB.
+func capText(s string) string {
+	const max = 1000
+	if len(s) <= max {
+		return s
+	}
+	rs := []rune(s)
+	if len(rs) <= max {
+		return s
+	}
+	return string(rs[:max]) + "…"
 }
 
 // Run runs checks in order, streaming events to emit, and returns the summary.

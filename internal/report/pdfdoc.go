@@ -80,6 +80,21 @@ func width(f pdfFont, size float64, s string) float64 {
 	return float64(total) * size / 1000
 }
 
+// breakWord cuts a word into pieces that each fit w, in one pass.
+func breakWord(f pdfFont, size, w float64, word string) []string {
+	var pieces []string
+	start, used := 0, 0.0
+	for i, r := range word {
+		rw := width(f, size, string(r))
+		if used+rw > w && i > start {
+			pieces = append(pieces, word[start:i])
+			start, used = i, 0
+		}
+		used += rw
+	}
+	return append(pieces, word[start:])
+}
+
 // wrap splits s into lines that fit w. Words longer than a line (paths,
 // fingerprints) are broken where they must be.
 func wrap(f pdfFont, size, w float64, s string) []string {
@@ -97,14 +112,10 @@ func wrap(f pdfFont, size, w float64, s string) []string {
 		if line != "" {
 			lines = append(lines, line)
 		}
-		for width(f, size, word) > w {
-			rs := []rune(word)
-			n := len(rs)
-			for n > 1 && width(f, size, string(rs[:n])) > w {
-				n--
-			}
-			lines = append(lines, string(rs[:n]))
-			word = string(rs[n:])
+		if width(f, size, word) > w {
+			pieces := breakWord(f, size, w, word)
+			lines = append(lines, pieces[:len(pieces)-1]...)
+			word = pieces[len(pieces)-1]
 		}
 		line = word
 	}

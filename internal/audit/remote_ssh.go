@@ -177,6 +177,9 @@ func SSHChecks(target string) ([]Check, string, error) {
 	return []Check{
 		{"connect", "Connect and read the server's offer", func(ctx context.Context, r *Reporter) {
 			ki, err = readKexInit(ctx, addr)
+			if err != nil && ctx.Err() != nil {
+				return // stopped: not a finding about the server
+			}
 			if err != nil {
 				r.Review("Could not reach the SSH server", where+" ("+err.Error()+")",
 					"Check the host name, port and firewall, then scan again.")

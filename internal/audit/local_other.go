@@ -16,14 +16,20 @@ import (
 // line comes after the key lines, so keys are held until it is read.
 func (e *sysEnv) checkGPG(ctx context.Context, r *Reporter) {
 	if e.gpg == "" {
-		r.Note("GnuPG is not installed.")
+		r.Note(notFound("GnuPG", "gpg", "gpg2"))
 		return
 	}
 	args := []string{"--batch", "--list-secret-keys", "--with-colons"}
-	if e.admin && os.Getenv("SUDO_USER") != "" {
-		args = append([]string{"--homedir", filepath.Join(e.home, ".gnupg")}, args...)
+	var out string
+	var err error
+	if e.admin && runtime.GOOS != "windows" && os.Getenv("SUDO_USER") != "" {
+		// Under sudo, run gpg as that user: as root it would read their
+		// gpg.conf, which can name a program to start, so the user could
+		// make root run anything.
+		out, err = run(ctx, "sudo", append([]string{"-n", "-u", e.user, e.gpg, "--homedir", filepath.Join(e.home, ".gnupg")}, args...)...)
+	} else {
+		out, err = run(ctx, e.gpg, args...)
 	}
-	out, err := run(ctx, e.gpg, args...)
 	if err != nil && out == "" {
 		r.Note("Could not list GPG keys.")
 		return
@@ -171,14 +177,16 @@ func (e *sysEnv) checkTLSLibs(ctx context.Context, r *Reporter) {
 		v, _ := run(ctx, e.openssl, "version")
 		rateTLSLib(r, "The openssl command ("+e.openssl+")", v)
 	} else {
-		r.Note("No openssl command on PATH.")
+		r.Note(notFound("The openssl command", "openssl"))
 	}
 
 	// Programs bundle or link their own TLS library, which may differ from
 	// the openssl command.
 	for _, py := range []string{"python3", "python"} {
 		if p := lookPath(py); p != "" {
-			if v, err := run(ctx, p, "-c", "import ssl; print(ssl.OPENSSL_VERSION)"); err == nil {
+			// -I: ignore the environment and the current folder, so no
+			// other module named ssl can be imported.
+			if v, err := run(ctx, p, "-I", "-c", "import ssl; print(ssl.OPENSSL_VERSION)"); err == nil {
 				rateTLSLib(r, "Python ("+p+")", v)
 			}
 			break

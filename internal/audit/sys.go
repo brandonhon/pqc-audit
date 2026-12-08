@@ -3,6 +3,9 @@ package audit
 import (
 	"bufio"
 	"context"
+	"errors"
+	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"os/exec"
@@ -10,6 +13,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -51,6 +55,14 @@ func winOpenSSH(name string) string {
 	return filepath.Join(root, "System32", "OpenSSH", name)
 }
 
+// elevated is whether this process runs as root or administrator.
+var elevated = sync.OnceValue(IsAdmin)
+
+// skipped holds programs lookPath found but would not use: running as
+// administrator, it only runs programs that only administrators can
+// change (see trustedProgram). Keyed by base name.
+var skipped sync.Map
+
 // lookPath returns the first program found: absolute paths as given, bare
 // names on PATH. Relative paths are never used, so nothing is run from the
 // current directory.
@@ -60,23 +72,60 @@ func lookPath(names ...string) string {
 			continue
 		}
 		if filepath.IsAbs(n) {
-			if _, err := os.Stat(n); err == nil {
+			if _, err := os.Stat(n); err == nil && usable(n, n) {
 				return n
 			}
 			continue
 		}
-		if p, err := exec.LookPath(n); err == nil {
-			return p
+		// Walk PATH ourselves, so an unsafe copy early on PATH doesn't
+		// hide a safe one later.
+		for _, dir := range filepath.SplitList(os.Getenv("PATH")) {
+			if dir == "" || !filepath.IsAbs(dir) {
+				continue
+			}
+			if p, err := exec.LookPath(filepath.Join(dir, n)); err == nil && usable(n, p) {
+				return p
+			}
 		}
 	}
 	return ""
 }
 
-// run runs a program (never through a shell) and returns its combined output.
+// usable reports whether the program found for name at p may be run, and
+// records it in skipped if not.
+func usable(name, p string) bool {
+	if elevated() && !trustedProgram(p) {
+		skipped.LoadOrStore(filepath.Base(name), p)
+		return false
+	}
+	return true
+}
+
+// notFound explains why lookPath found none of names.
+func notFound(what string, names ...string) string {
+	for _, n := range names {
+		if p, ok := skipped.Load(filepath.Base(n)); ok {
+			return fmt.Sprintf("%s was not checked: %s is in a folder that non-administrators can change, so running it as administrator would be unsafe.", what, p)
+		}
+	}
+	return what + " is not installed."
+}
+
+// run runs a program (never through a shell) from the root folder, so
+// nothing in the current folder can be loaded, and returns its combined
+// output. Bare names go through lookPath.
 func run(ctx context.Context, name string, args ...string) (string, error) {
+	if !filepath.IsAbs(name) {
+		p := lookPath(name)
+		if p == "" {
+			return "", errors.New(notFound(name))
+		}
+		name = p
+	}
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, name, args...)
+	cmd.Dir = filepath.VolumeName(os.TempDir()) + string(filepath.Separator)
 	out, err := cmd.CombinedOutput()
 	return strings.TrimSpace(string(out)), err
 }
@@ -85,7 +134,11 @@ func run(ctx context.Context, name string, args ...string) (string, error) {
 func IsAdmin() bool {
 	if runtime.GOOS == "windows" {
 		// "net session" only succeeds in an elevated process.
-		return exec.Command("net", "session").Run() == nil
+		root := os.Getenv("SystemRoot")
+		if root == "" {
+			root = `C:\Windows`
+		}
+		return exec.Command(filepath.Join(root, "System32", "net.exe"), "session").Run() == nil
 	}
 	return os.Geteuid() == 0
 }
@@ -205,15 +258,36 @@ func expandHome(p, home string) string {
 
 // readSmall reads a regular file up to limit bytes; larger files are skipped.
 func readSmall(path string, limit int64) ([]byte, error) {
-	fi, err := os.Stat(path)
+	f, err := openSmall(path, limit)
 	if err != nil {
 		return nil, err
 	}
-	if !fi.Mode().IsRegular() || fi.Size() > limit {
+	defer func() { _ = f.Close() }()
+	return io.ReadAll(f)
+}
+
+// openSmall opens a regular file of at most limit bytes. Files under other
+// users' homes may be FIFOs, devices, huge or swapped for a symlink between
+// checks: the open never blocks, the opened file itself is checked, and
+// reading stops at limit.
+func openSmall(path string, limit int64) (io.ReadCloser, error) {
+	f, err := openNoBlock(path)
+	if err != nil {
+		return nil, err
+	}
+	fi, err := f.Stat()
+	if err != nil || !fi.Mode().IsRegular() || fi.Size() > limit {
+		_ = f.Close()
 		return nil, os.ErrInvalid
 	}
-	return os.ReadFile(path)
+	return struct {
+		io.Reader
+		io.Closer
+	}{io.LimitReader(f, limit), f}, nil
 }
+
+// maxConfig is the most read of any config or key file.
+const maxConfig = 4 << 20
 
 // walkFiles calls fn for each regular file under root, at most depth
 // directories down. root may also be a single file. Unreadable parts are skipped.

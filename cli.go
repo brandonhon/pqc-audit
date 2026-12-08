@@ -227,7 +227,8 @@ func runScan(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	w := stdout
 	var outFile *os.File
 	if o.out != "" {
-		if outFile, err = os.Create(o.out); err != nil {
+		// 0600: a report run as root lists every user's keys and services.
+		if outFile, err = os.OpenFile(o.out, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600); err != nil {
 			return usage(err.Error())
 		}
 		defer func() { _ = outFile.Close() }()

@@ -72,7 +72,7 @@ func TestScanRejectsBadInput(t *testing.T) {
 func TestIsLoopback(t *testing.T) {
 	for addr, want := range map[string]bool{
 		"127.0.0.1:7720": true, "[::1]:80": true, "localhost:1": true,
-		"0.0.0.0:7720": false, "192.168.1.5:7720": false, "nonsense": false,
+		"0.0.0.0:7720": false, "127.0.0.2:7720": false, "192.168.1.5:7720": false, "nonsense": false,
 	} {
 		if isLoopback(addr) != want {
 			t.Errorf("%s: want %v", addr, want)

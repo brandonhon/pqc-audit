@@ -23,7 +23,7 @@ type cfgLine struct {
 // readSSHConf reads an OpenSSH config file, expanding Include directives in
 // place. Relative Include paths are resolved against base.
 func readSSHConf(path, base string, depth int) ([]cfgLine, error) {
-	f, err := os.Open(path)
+	f, err := openSmall(path, maxConfig)
 	if err != nil {
 		return nil, err
 	}
@@ -236,7 +236,7 @@ func (e *sysEnv) keyWhereUsed(path string, k KeyInfo, comment string) string {
 
 // checkKeyFile rates every key in a public key file (or authorized_keys).
 func (e *sysEnv) checkKeyFile(r *Reporter, ctx, path string) {
-	b, err := os.ReadFile(path)
+	b, err := readSmall(path, maxConfig)
 	if err != nil {
 		return
 	}
@@ -264,7 +264,7 @@ func (e *sysEnv) checkKeyFile(r *Reporter, ctx, path string) {
 // checkVersions is the "OpenSSH version" check.
 func (e *sysEnv) checkVersions(ctx context.Context, r *Reporter) {
 	if e.ssh == "" && e.sshd == "" {
-		r.Note("OpenSSH is not installed.")
+		r.Note(notFound("OpenSSH", "ssh", "sshd"))
 		return
 	}
 	if e.ssh != "" {
@@ -389,7 +389,7 @@ func (e *sysEnv) checkSSHServer(ctx context.Context, r *Reporter) {
 	for _, hk := range hostKeys {
 		if _, err := os.Stat(hk + ".pub"); err == nil {
 			e.checkKeyFile(r, "host", hk+".pub")
-		} else if b, err := os.ReadFile(hk); err == nil {
+		} else if b, err := readSmall(hk, maxConfig); err == nil {
 			if k, err := ParsePrivateKey(b); err == nil {
 				e.reportKey(r, "host", keyWhere(hk, k, ""), k)
 			}
@@ -454,7 +454,7 @@ func (e *sysEnv) sshG(ctx context.Context, host string) map[string][]string {
 // records which keys each Host uses, for the SSH keys check.
 func (e *sysEnv) checkSSHClient(ctx context.Context, r *Reporter) {
 	if e.ssh == "" {
-		r.Note("No ssh client on this machine.")
+		r.Note(notFound("The ssh client", "ssh"))
 		return
 	}
 	userCfg := filepath.Join(e.home, ".ssh", "config")

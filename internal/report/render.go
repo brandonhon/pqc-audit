@@ -49,7 +49,7 @@ type TextOptions struct {
 
 // clean removes control characters (escape sequences included) from text
 // that came from scanned systems, such as certificate names and SSH banners,
-// so it can't rewrite the terminal. Tabs and new lines stay.
+// so it can't rewrite the terminal. Tabs and new lines stay; see oneLine.
 func clean(s string) string {
 	return strings.Map(func(r rune) rune {
 		if r == '\n' || r == '\t' || (r >= 0x20 && r != 0x7f && (r < 0x80 || r >= 0xa0)) {
@@ -57,6 +57,13 @@ func clean(s string) string {
 		}
 		return -1
 	}, s)
+}
+
+// oneLine is clean for text that must stay on one line, such as a place or
+// a title: a new line in a certificate name could otherwise fake a line of
+// the report, such as a "Fix:" command.
+func oneLine(s string) string {
+	return strings.Join(strings.Fields(clean(s)), " ")
 }
 
 // Text writes the terminal report.
@@ -72,7 +79,7 @@ func Text(w io.Writer, rep *Report, o TextOptions) error {
 	var b strings.Builder
 	for _, run := range rep.Runs {
 		fmt.Fprintln(&b, line)
-		fmt.Fprintf(&b, "%s  %s  %s\n", c("1", "Post-quantum audit"), clean(run.TargetLabel()), rep.Generated.Local().Format("2006-01-02 15:04"))
+		fmt.Fprintf(&b, "%s  %s  %s\n", c("1", "Post-quantum audit"), oneLine(run.TargetLabel()), rep.Generated.Local().Format("2006-01-02 15:04"))
 		fmt.Fprintln(&b, line)
 		s := run.Summary
 		fmt.Fprintln(&b, c(color[audit.Fix], fmt.Sprintf("%3d  must fix", s.Fix)))
@@ -90,7 +97,7 @@ func Text(w io.Writer, rep *Report, o TextOptions) error {
 					fmt.Fprintf(&b, "\n%s\n", c(color[sev], strings.ToUpper(sevLabel[sev])))
 				}
 				n++
-				fmt.Fprintf(&b, "\n%s\n", c(color[sev], fmt.Sprintf("%2d. %s", n, clean(f.Title))))
+				fmt.Fprintf(&b, "\n%s\n", c(color[sev], fmt.Sprintf("%2d. %s", n, oneLine(f.Title))))
 				if f.Why != "" {
 					fmt.Fprintf(&b, "    Why:   %s\n", f.Why)
 				}
@@ -102,7 +109,7 @@ func Text(w io.Writer, rep *Report, o TextOptions) error {
 					if i == 0 {
 						label = "    Where: "
 					}
-					fmt.Fprintf(&b, "%s%s\n", label, clean(wh))
+					fmt.Fprintf(&b, "%s%s\n", label, oneLine(wh))
 				}
 				for i, l := range strings.Split(clean(f.Fix), "\n") {
 					label := "           "
@@ -117,12 +124,12 @@ func Text(w io.Writer, rep *Report, o TextOptions) error {
 			if len(run.Passes) > 0 {
 				fmt.Fprintf(&b, "\n%s\n", c("1;32", "PASSED"))
 				for _, p := range run.Passes {
-					fmt.Fprintf(&b, "    %s\n", c("32", clean(p.Text)))
+					fmt.Fprintf(&b, "    %s\n", c("32", oneLine(p.Text)))
 				}
 			}
 			for _, ch := range run.Checks {
 				for _, n := range ch.Notes {
-					fmt.Fprintf(&b, "%s\n", c("2", "  note ("+ch.Title+"): "+clean(n)))
+					fmt.Fprintf(&b, "%s\n", c("2", "  note ("+ch.Title+"): "+oneLine(n)))
 				}
 			}
 		} else if len(run.Passes) > 0 {
@@ -146,7 +153,7 @@ func Text(w io.Writer, rep *Report, o TextOptions) error {
 
 // mdEscape keeps scanned text from being read as Markdown or HTML.
 func mdEscape(s string) string {
-	s = clean(s)
+	s = oneLine(s)
 	return strings.NewReplacer("|", `\|`, "<", "&lt;", ">", "&gt;").Replace(s)
 }
 
@@ -189,7 +196,7 @@ func Markdown(w io.Writer, rep *Report) error {
 				}
 				fmt.Fprintf(&b, "Where:\n\n")
 				for _, wh := range f.Where {
-					fmt.Fprintf(&b, "- `%s`\n", strings.ReplaceAll(clean(wh), "`", "'"))
+					fmt.Fprintf(&b, "- `%s`\n", strings.ReplaceAll(oneLine(wh), "`", "'"))
 				}
 				fmt.Fprintf(&b, "\nHow to fix:\n\n")
 				for _, p := range fixParts(f.Fix) {

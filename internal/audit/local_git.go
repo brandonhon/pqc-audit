@@ -24,7 +24,7 @@ var identOpt = regexp.MustCompile(`-i\s+([^ "']+)`)
 // parseGitConfig reads a git config file into "section.sub.key" -> values,
 // with keys lowercased the way git compares them.
 func parseGitConfig(path string) map[string][]string {
-	f, err := os.Open(path)
+	f, err := openSmall(path, maxConfig)
 	if err != nil {
 		return nil
 	}
@@ -156,7 +156,7 @@ func (e *sysEnv) checkSigningKey(r *Reporter, label, sk, sshDir string) {
 		if _, err := os.Stat(p + ".pub"); err == nil {
 			p += ".pub"
 		}
-		b, err := os.ReadFile(p)
+		b, err := readSmall(p, maxConfig)
 		if err != nil {
 			r.Review("Git signing key file is missing", label+" (user.signingkey = "+sk+")",
 				"Point user.signingkey at an existing key, or remove the setting.")
@@ -215,7 +215,7 @@ func findRepos(ctx context.Context, root string, maxDepth, limit int, budget tim
 // GIT_SSH_COMMAND and every repository found under the home folder.
 func (e *sysEnv) checkGit(ctx context.Context, r *Reporter) {
 	if e.git == "" {
-		r.Note("Git is not installed.")
+		r.Note(notFound("Git", "git"))
 		return
 	}
 	files := []string{

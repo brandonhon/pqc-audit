@@ -14,6 +14,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"html"
 	"io"
 	"log/slog"
 	"net"
@@ -173,6 +174,8 @@ func run(addr string, noBrowser bool, idleQuit time.Duration) error {
 	hs := &http.Server{
 		Handler:           srv.handler(),
 		ReadHeaderTimeout: 10 * time.Second,
+		ReadTimeout:       time.Minute, // request bodies are small; a report is at most 64 MB from this machine
+		IdleTimeout:       2 * time.Minute,
 		// Requests inherit ctx, so quitting also stops a scan in progress.
 		BaseContext: func(net.Listener) context.Context { return ctx },
 	}
@@ -186,7 +189,7 @@ func run(addr string, noBrowser bool, idleQuit time.Duration) error {
 	}
 	fmt.Println("Press Ctrl+C or use Quit in the page to stop.")
 	if !noBrowser {
-		if err := openBrowser(base + "#boot=" + srv.bootCode); err != nil {
+		if err := openBrowser(launchPage(base + "#boot=" + srv.bootCode)); err != nil {
 			fmt.Println("Could not open a browser; open the link above yourself.")
 		}
 	}
@@ -214,6 +217,26 @@ func run(addr string, noBrowser bool, idleQuit time.Duration) error {
 			}
 		}
 	}
+}
+
+// launchPage writes a page that forwards the browser to url, readable only
+// by this user, and returns its path. Opening it keeps the one-time code
+// out of the launcher's and the browser's command lines, which other users
+// can read. It is deleted after a minute. If it can't be written, url is
+// returned to open directly.
+func launchPage(url string) string {
+	f, err := os.CreateTemp("", "pqc-audit-*.html") // mode 0600
+	if err != nil {
+		return url
+	}
+	_, err = fmt.Fprintf(f, "<!doctype html><meta charset=\"utf-8\"><meta http-equiv=\"refresh\" content=\"0;url=%s\"><title>PQC Audit</title>\n",
+		html.EscapeString(url))
+	if cerr := f.Close(); err != nil || cerr != nil {
+		_ = os.Remove(f.Name())
+		return url
+	}
+	time.AfterFunc(time.Minute, func() { _ = os.Remove(f.Name()) })
+	return f.Name()
 }
 
 // openBrowser starts the OS's URL launcher directly, never through a shell.

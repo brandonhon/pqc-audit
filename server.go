@@ -244,9 +244,7 @@ func isLoopback(addr string) bool {
 	if err != nil {
 		return false
 	}
-	if host == "localhost" {
-		return true
-	}
-	ip := net.ParseIP(host)
-	return ip != nil && ip.IsLoopback()
+	// Only the names hostCheck accepts; 127.0.0.2 is loopback too, but the
+	// page would then be refused.
+	return host == "localhost" || host == "127.0.0.1" || host == "::1"
 }
