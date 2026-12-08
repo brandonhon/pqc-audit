@@ -101,6 +101,7 @@ func TestParseMain(t *testing.T) {
 		{args: []string{"-version"}, out: "pqc-audit " + version},
 		{args: []string{"bogus"}, code: exitUsage, err: `unknown command "bogus"`},
 		{args: []string{"-bogus"}, code: exitUsage, err: "Run pqc-audit -help"},
+		{args: []string{"-no-browser", "scan", "local"}, code: exitUsage, err: "put scan first"},
 	} {
 		var out, errb bytes.Buffer
 		_, code, ok := parseMain(tc.args, &out, &errb)

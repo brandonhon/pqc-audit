@@ -114,6 +114,10 @@ func parseMain(args []string, stdout, stderr io.Writer) (o uiOpts, code int, ok 
 		_, _ = fmt.Fprint(stdout, mainHelp())
 	case rest[0] == "version" && len(rest) == 1:
 		_, _ = fmt.Fprintln(stdout, "pqc-audit", version)
+	case rest[0] == "scan":
+		// main only sends os.Args[1] == "scan" to runScan.
+		_, _ = fmt.Fprintln(stderr, "pqc-audit: put scan first, and its flags after it: pqc-audit scan local -format json")
+		return o, exitUsage, false
 	default:
 		_, _ = fmt.Fprintf(stderr, "pqc-audit: unknown command %q\nRun pqc-audit -help for usage.\n", strings.Join(rest, " "))
 		return o, exitUsage, false
