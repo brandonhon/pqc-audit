@@ -18,6 +18,8 @@ jobs:
         with:
           go-version-file: go.mod
       - run: go test -count=1 ./...
+      - name: Version the Windows binaries
+        run: make winres-release VERSION=${GITHUB_REF_NAME}
       - name: Build
         run: make cross VERSION=${GITHUB_REF_NAME}
       - name: Checksums
