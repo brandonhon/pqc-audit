@@ -429,7 +429,7 @@ func TestGitHelpers(t *testing.T) {
 
 	e := &sysEnv{home: dir, gitHosts: map[string][]string{}, seenKeys: map[string]bool{}}
 	var evs []Event
-	e.checkGitConfig(reporter(&evs), repos[0], filepath.Join(dir, "a"), parseGitConfig(repos[0]))
+	e.checkGitConfig(reporter(&evs), repos[0], filepath.Join(dir, "a"), parseGitConfig(repos[0], filepath.Join(dir, "a"), dir), nil)
 	if !hasTitle(evs, Fix, "No post-quantum key exchange (git)") || len(e.gitHosts["git.example.com"]) != 1 {
 		t.Errorf("findings %v hosts %v", titles(evs, Fix), e.gitHosts)
 	}
@@ -529,5 +529,29 @@ func TestAgeAndSOPS(t *testing.T) {
 	}
 	if !pq || !counted {
 		t.Errorf("PQ identity recognised %v, recipients counted %v: %+v", pq, counted, evs)
+	}
+}
+
+// Git signing settings split across the global config and an included
+// file are judged together, and an included gitdir config is followed.
+func TestGitSigningAcrossIncludes(t *testing.T) {
+	dir := t.TempDir()
+	rk, _ := rsa.GenerateKey(rand.Reader, 2048)
+	pub := writeFile(t, filepath.Join(dir, "keys", "rsa.pub"), string(ssh.MarshalAuthorizedKey(mustSSHPub(t, &rk.PublicKey))))
+	writeFile(t, filepath.Join(dir, ".gitconfig"), "[gpg]\n\tformat = ssh\n[includeIf \"gitdir:"+dir+"/work/\"]\n\tpath = work.inc\n")
+	writeFile(t, filepath.Join(dir, "work.inc"), "[user]\n\tsigningkey = "+pub+"\n")
+	writeFile(t, filepath.Join(dir, "work", "proj", ".git", "config"), "[core]\n\tbare = false\n")
+
+	repo := filepath.Join(dir, "work", "proj")
+	global := parseGitConfig(filepath.Join(dir, ".gitconfig"), "", dir)
+	cfg := parseGitConfig(filepath.Join(dir, ".gitconfig"), repo, dir) // what the repository sees from global config
+	if last(cfg["user.signingkey"]) != pub || last(global["user.signingkey"]) != "" {
+		t.Fatalf("includeIf gitdir: repo %v, global %v", cfg, global)
+	}
+	e := &sysEnv{home: dir, gitHosts: map[string][]string{}, seenKeys: map[string]bool{}}
+	var evs []Event
+	e.checkGitConfig(reporter(&evs), filepath.Join(repo, ".git", "config"), repo, map[string][]string{"user.signingkey": {pub}}, global)
+	if !hasTitle(evs, Fix, "") {
+		t.Errorf("RSA 2048 signing key set in an include not rated: %+v", evs)
 	}
 }

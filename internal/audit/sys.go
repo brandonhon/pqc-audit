@@ -241,6 +241,14 @@ func allUsers(selfName, selfHome string) []userHome {
 				add(p[0], p[5])
 			}
 		}
+		// Directory-service (LDAP, SSSD, AD) users are not in /etc/passwd,
+		// but their homes usually are under /home.
+		ents, _ := os.ReadDir("/home")
+		for _, d := range ents {
+			if d.IsDir() {
+				add(d.Name(), filepath.Join("/home", d.Name()))
+			}
+		}
 	}
 	return users
 }
@@ -289,11 +297,21 @@ func openSmall(path string, limit int64) (io.ReadCloser, error) {
 // maxConfig is the most read of any config or key file.
 const maxConfig = 4 << 20
 
+// walkRoot is root as WalkDir should be given it: a folder gets a trailing
+// separator, so a root that is a symlink to a folder (a symlinked home or
+// /etc/nginx) is walked instead of being visited as a link.
+func walkRoot(root string) string {
+	if fi, err := os.Stat(root); err == nil && fi.IsDir() && !strings.HasSuffix(root, string(filepath.Separator)) {
+		return root + string(filepath.Separator)
+	}
+	return root
+}
+
 // walkFiles calls fn for each regular file under root, at most depth
 // directories down. root may also be a single file. Unreadable parts are skipped.
 func walkFiles(ctx context.Context, root string, depth int, fn func(path string)) {
 	base := strings.Count(filepath.Clean(root), string(filepath.Separator))
-	_ = filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
+	_ = filepath.WalkDir(walkRoot(root), func(p string, d fs.DirEntry, err error) error {
 		if err != nil || ctx.Err() != nil {
 			return nil
 		}

@@ -2,6 +2,7 @@ package audit
 
 import (
 	"fmt"
+	"path"
 	"regexp"
 	"slices"
 	"strconv"
@@ -58,6 +59,53 @@ func (s algScope) fix(setting string) string {
 		f += "\nThen run:\n    " + s.after
 	}
 	return f
+}
+
+// sshdDefaultKex is the KexAlgorithms list sshd uses when it isn't set,
+// for an OpenSSH version given as major*100+minor. 10.0 made ML-KEM the
+// default; 9.0 made sntrup761 the default; 9.9 added ML-KEM after it.
+func sshdDefaultKex(n int) string {
+	const classical = "curve25519-sha256,curve25519-sha256@libssh.org,ecdh-sha2-nistp256,ecdh-sha2-nistp384,ecdh-sha2-nistp521"
+	const dh = ",diffie-hellman-group-exchange-sha256,diffie-hellman-group16-sha512,diffie-hellman-group18-sha512,diffie-hellman-group14-sha256"
+	switch {
+	case n >= 1000:
+		return "mlkem768x25519-sha256,sntrup761x25519-sha512,sntrup761x25519-sha512@openssh.com," + classical
+	case n >= 909:
+		return "sntrup761x25519-sha512,sntrup761x25519-sha512@openssh.com,mlkem768x25519-sha256," + classical + dh
+	case n >= 900:
+		return "sntrup761x25519-sha512@openssh.com," + classical + dh
+	}
+	return classical + dh
+}
+
+// applyListOp works out a KexAlgorithms-style value the way OpenSSH does:
+// "+list" appends to the defaults, "^list" puts it first, "-list" removes
+// what matches (wildcards allowed), and anything else replaces them.
+func applyListOp(v, defaults string) string {
+	if v == "" {
+		return defaults
+	}
+	switch v[0] {
+	case '+':
+		return defaults + "," + v[1:]
+	case '^':
+		return v[1:] + "," + defaults
+	case '-':
+		var keep []string
+		for _, a := range splitList(defaults) {
+			removed := false
+			for _, pat := range splitList(v[1:]) {
+				if ok, _ := path.Match(pat, a); ok {
+					removed = true
+				}
+			}
+			if !removed {
+				keep = append(keep, a)
+			}
+		}
+		return strings.Join(keep, ",")
+	}
+	return v
 }
 
 // checkKex rates a key exchange list: weak entries, no post-quantum one, a

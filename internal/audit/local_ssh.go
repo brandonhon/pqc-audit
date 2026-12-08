@@ -3,7 +3,9 @@ package audit
 import (
 	"bufio"
 	"context"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/user"
 	"path/filepath"
@@ -14,21 +16,36 @@ import (
 
 // cfgLine is one setting from an OpenSSH config file.
 type cfgLine struct {
-	file string
-	line int
-	key  string // lowercased keyword
-	val  string
+	file  string
+	line  int
+	key   string // lowercased keyword
+	val   string
+	block string // the Match or Host line it is under, "" if global
+}
+
+// sshConf is an OpenSSH config file with its Includes expanded in place.
+type sshConf struct {
+	lines      []cfgLine
+	unreadable []string // included files or folders that could not be read
 }
 
 // readSSHConf reads an OpenSSH config file, expanding Include directives in
-// place. Relative Include paths are resolved against base.
-func readSSHConf(path, base string, depth int) ([]cfgLine, error) {
+// place. Relative Include paths are resolved against base. The error is
+// only for the file itself; unreadable includes are listed in the result.
+func readSSHConf(path, base string) (sshConf, error) {
+	var c sshConf
+	err := c.read(path, base, 0, "")
+	return c, err
+}
+
+// read adds one file's lines. block is the Match or Host block the file is
+// included from: a Match or Host inside the file ends at its end, as in sshd.
+func (c *sshConf) read(path, base string, depth int, block string) error {
 	f, err := openSmall(path, maxConfig)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	defer func() { _ = f.Close() }()
-	var out []cfgLine
 	sc := bufio.NewScanner(f)
 	n := 0
 	for sc.Scan() {
@@ -41,10 +58,15 @@ func readSSHConf(path, base string, depth int) ([]cfgLine, error) {
 		if i <= 0 {
 			continue
 		}
-		k, v := l[:i], l[i+1:]
-		k = strings.ToLower(k)
-		v = strings.Trim(strings.TrimSpace(strings.TrimLeft(v, " \t=")), `"`)
-		if k == "include" && depth < 5 {
+		k, v := strings.ToLower(l[:i]), strings.TrimSpace(strings.TrimLeft(l[i+1:], " \t="))
+		if !strings.HasPrefix(v, `"`) {
+			if j := strings.Index(v, " #"); j >= 0 { // a trailing comment, as sshd drops it
+				v = strings.TrimSpace(v[:j])
+			}
+		}
+		v = strings.Trim(v, `"`)
+		switch {
+		case k == "include" && depth < 5:
 			for _, pat := range strings.Fields(v) {
 				switch {
 				case strings.HasPrefix(pat, "~/"):
@@ -54,17 +76,24 @@ func readSSHConf(path, base string, depth int) ([]cfgLine, error) {
 				case !filepath.IsAbs(pat):
 					pat = filepath.Join(base, pat)
 				}
+				if _, err := os.ReadDir(filepath.Dir(pat)); errors.Is(err, fs.ErrPermission) {
+					c.unreadable = append(c.unreadable, filepath.Dir(pat))
+					continue
+				}
 				matches, _ := filepath.Glob(pat)
 				for _, m := range matches {
-					sub, _ := readSSHConf(m, base, depth+1)
-					out = append(out, sub...)
+					if err := c.read(m, base, depth+1, block); err != nil {
+						c.unreadable = append(c.unreadable, m)
+					}
 				}
 			}
 			continue
+		case k == "match" || k == "host":
+			block = l
 		}
-		out = append(out, cfgLine{file: path, line: n, key: k, val: v})
+		c.lines = append(c.lines, cfgLine{file: path, line: n, key: k, val: v, block: block})
 	}
-	return out, sc.Err()
+	return sc.Err()
 }
 
 // sshHome is the home folder "~" means in a config read from base: for a
@@ -95,8 +124,8 @@ func whereSet(lines []cfgLine, keyword string) string {
 func globalSettings(lines []cfgLine) map[string][]string {
 	m := map[string][]string{}
 	for _, l := range lines {
-		if l.key == "match" || l.key == "host" {
-			break
+		if l.block != "" {
+			continue
 		}
 		if _, ok := m[l.key]; ok && l.key != "hostkey" {
 			continue
@@ -112,6 +141,7 @@ func parseDump(out string) map[string][]string {
 	for _, l := range strings.Split(out, "\n") {
 		k, v, ok := strings.Cut(strings.TrimSpace(l), " ")
 		if ok {
+			k = strings.ToLower(k) // OpenSSH 10's sshd -T prints KexAlgorithms, ssh -G kexalgorithms
 			m[k] = append(m[k], v)
 		}
 	}
@@ -159,6 +189,12 @@ func sshdReload() string {
 
 // defaultAuthKeysFiles is sshd's AuthorizedKeysFile default.
 var defaultAuthKeysFiles = []string{".ssh/authorized_keys", ".ssh/authorized_keys2"}
+
+// sshPath resolves __PROGRAMDATA__, which Windows' sshd_config uses for
+// C:\ProgramData in file paths.
+func (e *sysEnv) sshPath(p string) string {
+	return strings.ReplaceAll(p, "__PROGRAMDATA__", filepath.Dir(e.sshConfDir))
+}
 
 // keyFixText gives the title and fix for a key below the CNSA 1.0 floor.
 func (e *sysEnv) keyFixText(ctx string, k KeyInfo) (string, string) {
@@ -286,7 +322,8 @@ func (e *sysEnv) checkSSHServer(ctx context.Context, r *Reporter) {
 		r.Note("No SSH server (sshd) on this machine.")
 		return
 	}
-	lines, ferr := readSSHConf(cfgPath, e.sshConfDir, 0)
+	conf, ferr := readSSHConf(cfgPath, e.sshConfDir)
+	lines := conf.lines
 	reload := sshdReload()
 	s := algScope{who: "SSH server", ordered: true, recKex: e.recKex, after: reload,
 		howTo: "Set this in " + cfgPath + " (replacing the line shown, if any):"}
@@ -308,6 +345,10 @@ func (e *sysEnv) checkSSHServer(ctx context.Context, r *Reporter) {
 			r.Note("Not running as administrator, so sshd settings were read from its config files rather than from sshd itself.")
 		}
 		cfg = globalSettings(lines)
+		if len(conf.unreadable) > 0 {
+			r.Review("Could not read part of the SSH server config", strings.Join(conf.unreadable, ", "),
+				"Run the audit as administrator to include them. Settings in them are not reflected below.")
+		}
 	}
 
 	// value gets a setting; partial is true for +/-/^ lists, which change
@@ -328,16 +369,31 @@ func (e *sysEnv) checkSSHServer(ctx context.Context, r *Reporter) {
 		return v, false, true
 	}
 
-	if v, partial, ok := value("kexalgorithms"); ok {
-		sc := s
-		sc.where, sc.partial = whereSet(lines, "KexAlgorithms"), partial
-		checkKex(r, sc, v)
-	} else if e.sshd != "" && (effective || ferr == nil) {
-		// Only when the config was actually read: an unreadable file says
-		// nothing about what sshd uses.
-		out, _ := run(ctx, e.sshd, "-V")
-		if _, n := opensshVersion(out); n >= 900 && !strings.Contains(first(cfg, "kexalgorithms"), "mlkem") {
-			r.Pass("SSH server key exchange uses the OpenSSH defaults, which are post-quantum")
+	// Key exchange. sshd -T gives the final list. From the files, an unset
+	// or +/-/^ setting is worked out from this OpenSSH version's defaults,
+	// as sshd does; without the version, only what it adds is checked.
+	sc := s
+	sc.where = whereSet(lines, "KexAlgorithms")
+	kex := first(cfg, "kexalgorithms")
+	switch {
+	case effective:
+		checkKex(r, sc, kex)
+	case ferr != nil || len(conf.unreadable) > 0:
+		// What sshd uses is unknown; reported above.
+	default:
+		var n int
+		if e.sshd != "" {
+			out, _ := run(ctx, e.sshd, "-V")
+			_, n = opensshVersion(out)
+		}
+		switch {
+		case n > 0 && (kex == "" || strings.ContainsAny(kex[:1], "+-^")):
+			checkKex(r, sc, applyListOp(kex, sshdDefaultKex(n)))
+		case kex != "" && strings.ContainsAny(kex[:1], "+^"):
+			sc.partial = true
+			checkKex(r, sc, kex[1:])
+		case kex != "" && kex[0] != '-':
+			checkKex(r, sc, kex)
 		}
 	}
 
@@ -387,6 +443,7 @@ func (e *sysEnv) checkSSHServer(ctx context.Context, r *Reporter) {
 		hostKeys, _ = filepath.Glob(filepath.Join(e.sshConfDir, "ssh_host_*_key"))
 	}
 	for _, hk := range hostKeys {
+		hk = e.sshPath(hk)
 		if _, err := os.Stat(hk + ".pub"); err == nil {
 			e.checkKeyFile(r, "host", hk+".pub")
 		} else if b, err := readSmall(hk, maxConfig); err == nil {
@@ -396,7 +453,7 @@ func (e *sysEnv) checkSSHServer(ctx context.Context, r *Reporter) {
 		}
 	}
 	if ca := first(cfg, "trustedusercakeys"); ca != "" && ca != "none" {
-		e.checkKeyFile(r, "ca", ca)
+		e.checkKeyFile(r, "ca", e.sshPath(ca))
 	}
 }
 
@@ -404,16 +461,11 @@ func (e *sysEnv) checkSSHServer(ctx context.Context, r *Reporter) {
 // `sshd -T` only prints the global settings, so these are always read from
 // the files.
 func (e *sysEnv) checkMatchBlocks(r *Reporter, s algScope, lines []cfgLine) {
-	match := ""
 	for _, l := range lines {
-		if l.key == "match" {
-			match = l.val
+		if l.key == "match" || !strings.HasPrefix(strings.ToLower(l.block), "match") {
 			continue
 		}
-		if match == "" {
-			continue
-		}
-		where := fmt.Sprintf("%s line %d (in Match %s)", l.file, l.line, match)
+		where := fmt.Sprintf("%s line %d (in %s)", l.file, l.line, l.block)
 		if strings.HasPrefix(l.val, "-") {
 			continue // removes algorithms; nothing it names is allowed
 		}
@@ -426,7 +478,7 @@ func (e *sysEnv) checkMatchBlocks(r *Reporter, s algScope, lines []cfgLine) {
 			checkSigAlgs(r, sc, l.key, val)
 		case "trustedusercakeys":
 			if val != "none" {
-				e.checkKeyFile(r, "ca", val)
+				e.checkKeyFile(r, "ca", e.sshPath(val))
 			}
 		case "authorizedkeysfile":
 			e.authKeysFiles = append(e.authKeysFiles, strings.Fields(val)...)
@@ -458,9 +510,10 @@ func (e *sysEnv) checkSSHClient(ctx context.Context, r *Reporter) {
 		return
 	}
 	userCfg := filepath.Join(e.home, ".ssh", "config")
-	sysLines, _ := readSSHConf(filepath.Join(e.sshConfDir, "ssh_config"), e.sshConfDir, 0)
-	userLines, _ := readSSHConf(userCfg, filepath.Join(e.home, ".ssh"), 0)
-	lines := append(sysLines, userLines...)
+	sysConf, _ := readSSHConf(filepath.Join(e.sshConfDir, "ssh_config"), e.sshConfDir)
+	userConf, _ := readSSHConf(userCfg, filepath.Join(e.home, ".ssh"))
+	userLines := userConf.lines
+	lines := append(sysConf.lines, userLines...)
 
 	def := e.sshG(ctx, "pqc-audit.invalid")
 	if def == nil {
@@ -604,7 +657,7 @@ func (e *sysEnv) checkSSHKeys(ctx context.Context, r *Reporter) {
 				continue // can't resolve the user's ID here
 			}
 			p := strings.NewReplacer("%%", "%", "%h", u.home, "%u", u.name, "%U", uid).Replace(pat)
-			p = strings.ReplaceAll(p, "__PROGRAMDATA__", filepath.Dir(e.sshConfDir))
+			p = e.sshPath(p)
 			p = expandHome(p, u.home)
 			if !filepath.IsAbs(p) {
 				p = filepath.Join(u.home, p)

@@ -86,8 +86,10 @@ func (e *sysEnv) checkWireGuard(r *Reporter) int {
 		files = append(files, m...)
 	}
 	nmFiles, _ := filepath.Glob("/etc/NetworkManager/system-connections/*")
-	if _, err := os.ReadDir("/etc/wireguard"); errors.Is(err, fs.ErrPermission) {
-		e.permNote(r, "/etc/wireguard")
+	for _, d := range []string{"/etc/wireguard", "/etc/NetworkManager/system-connections"} {
+		if _, err := os.ReadDir(d); errors.Is(err, fs.ErrPermission) {
+			e.permNote(r, d)
+		}
 	}
 	n := 0
 	check := func(path string, nm bool) {
@@ -131,7 +133,8 @@ func checkIPsecProposals(r *Reporter, where, val string, ike bool) {
 	var weakDH, weakEnc, md5, sha1 []string
 	pq := false
 	for _, prop := range splitVals(strings.ReplaceAll(val, ";", ",")) {
-		for _, alg := range strings.FieldsFunc(strings.ToLower(prop), func(c rune) bool { return c == '-' || c == '+' }) {
+		// strongSwan's "!" marks a strict proposal; it is not part of a name.
+		for _, alg := range strings.FieldsFunc(strings.ToLower(strings.TrimRight(prop, "!")), func(c rune) bool { return c == '-' || c == '+' }) {
 			switch {
 			case strings.Contains(alg, "mlkem"):
 				pq = true

@@ -20,26 +20,32 @@ var pkgKeyGlobs = []string{
 	"/etc/pki/rpm-gpg/*",
 }
 
-// pgpKey is a primary key from `gpg --with-colons`.
+// pgpKey is a signing key from `gpg --with-colons`.
 type pgpKey struct {
 	k        KeyInfo
 	fpr, uid string
 }
 
-// parseGPGColons reads the primary keys from `gpg --with-colons` output,
-// skipping revoked and expired ones.
+// parseGPGColons reads the primary keys and signing subkeys from
+// `gpg --with-colons` output, skipping revoked and expired ones. APT and
+// RPM accept signatures from either.
 func parseGPGColons(out string) []pgpKey {
 	var keys []pgpKey
 	var cur *pgpKey
+	primaryUID := ""
 	for _, l := range strings.Split(out, "\n") {
 		f := strings.Split(l, ":")
 		if len(f) < 10 {
 			continue
 		}
 		switch f[0] {
-		case "pub":
+		case "pub", "sub":
 			cur = nil
-			if f[1] == "r" || f[1] == "e" {
+			if f[0] == "pub" {
+				primaryUID = ""
+			}
+			// Field 12 holds the capabilities; a subkey without "s" can't sign.
+			if f[1] == "r" || f[1] == "e" || (f[0] == "sub" && (len(f) < 12 || !strings.Contains(f[11], "s"))) {
 				continue
 			}
 			bits, _ := strconv.Atoi(f[2])
@@ -47,18 +53,23 @@ func parseGPGColons(out string) []pgpKey {
 			if len(f) > 16 {
 				curve = strings.ToLower(f[16])
 			}
-			keys = append(keys, pgpKey{k: gpgKeyInfo(f[3], bits, curve)})
+			k := pgpKey{k: gpgKeyInfo(f[3], bits, curve)}
+			if f[0] == "sub" {
+				k.uid = primaryUID + " (signing subkey)"
+			}
+			keys = append(keys, k)
 			cur = &keys[len(keys)-1]
 		case "fpr":
 			if cur != nil && cur.fpr == "" {
 				cur.fpr = f[9]
 			}
 		case "uid":
+			if primaryUID == "" {
+				primaryUID = f[9]
+			}
 			if cur != nil && cur.uid == "" {
 				cur.uid = f[9]
 			}
-		case "sub":
-			cur = nil // only primary keys sign packages here
 		}
 	}
 	return keys
@@ -119,7 +130,7 @@ func parseEFISignatureLists(b []byte) []*x509.Certificate {
 		listSize := binary.LittleEndian.Uint32(b[16:20])
 		hdrSize := binary.LittleEndian.Uint32(b[20:24])
 		sigSize := binary.LittleEndian.Uint32(b[24:28])
-		if listSize < 28+hdrSize || int(listSize) > len(b) {
+		if uint64(listSize) < 28+uint64(hdrSize) || uint64(listSize) > uint64(len(b)) { // uint64: no wraparound
 			break
 		}
 		list := b[:listSize]

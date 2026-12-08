@@ -22,12 +22,13 @@ type tlsConfRule struct {
 
 // tlsConfSource is one server program: where its config lives and what to read.
 type tlsConfSource struct {
-	name     string
-	paths    []string // directories (walked) or file globs
-	comments string   // characters that start a comment
-	rules    []tlsConfRule
-	missing  func(r *Reporter, file string) // when no version setting was found
-	every    bool                           // read every location, not just the first that exists
+	name      string
+	paths     []string // directories (walked) or file globs
+	comments  string   // characters that start a comment
+	rules     []tlsConfRule
+	missing   func(r *Reporter, file string) // when no version setting was found
+	every     bool                           // read every location, not just the first that exists
+	continued bool                           // a line starting with white space continues the one before (Postfix)
 }
 
 // rule builds a case-insensitive tlsConfRule.
@@ -75,7 +76,7 @@ var tlsConfSources = []tlsConfSource{
 			rule(`curvePreferences\s*[:=]\s*\[([^\]]+)\]`, "groups", "curvePreferences: [X25519MLKEM768, X25519, CurveP384]"),
 			rule(`certFile\s*[:=]\s*"?([^"\s]+)`, "cert", ""),
 		}},
-	{name: "Postfix", comments: "#",
+	{name: "Postfix", comments: "#", continued: true,
 		paths: []string{"/etc/postfix/main.cf", "/usr/local/etc/postfix/main.cf", "/opt/homebrew/etc/postfix/main.cf"},
 		rules: []tlsConfRule{
 			rule(`^\s*(?:smtpd|smtp|lmtp)_tls_(?:mandatory_)?protocols\s*=\s*(.+)`, "postfix", "smtpd_tls_protocols = >=TLSv1.3"),
@@ -158,7 +159,11 @@ func listVersions(v string) map[string]bool {
 // minVersions: everything from the named version up.
 func minVersions(v string) map[string]bool {
 	set := map[string]bool{}
-	min := normVer(strings.Fields(v + " ")[0])
+	f := strings.Fields(v)
+	if len(f) == 0 {
+		return set
+	}
+	min := normVer(f[0])
 	on := false
 	for _, n := range allVers {
 		on = on || n == min
@@ -246,12 +251,27 @@ func reportTLSVersions(r *Reporter, where string, set map[string]bool, rec strin
 // reportGroups rates an explicit key exchange group list. Leaving it unset
 // is fine: current libraries put ML-KEM in their defaults.
 func reportGroups(r *Reporter, where, val, rec string) {
+	if strings.EqualFold(strings.TrimSpace(val), "auto") { // the library's defaults
+		return
+	}
 	if strings.Contains(strings.ToUpper(val), "MLKEM") {
 		r.Pass("Post-quantum TLS groups listed: " + where)
 		return
 	}
 	r.Fix("Post-quantum TLS key exchange turned off by an explicit group list", where+": "+strings.TrimSpace(val),
 		"Put the post-quantum hybrids first (needs OpenSSL 3.5+ or Go 1.24+), or remove the line to use the library's defaults:\n    "+rec)
+}
+
+// inactiveConf reports whether a config file is a backup or package copy
+// that the server doesn't load.
+func inactiveConf(p string) bool {
+	for _, s := range []string{".types", ".dpkg-dist", ".dpkg-old", ".dpkg-new", ".rpmsave", ".rpmnew", ".rpmorig",
+		".bak", ".orig", ".old", ".save", ".disabled", "~"} {
+		if strings.HasSuffix(p, s) {
+			return true
+		}
+	}
+	return false
 }
 
 // scanTLSConf applies a source's rules to one file. It returns how many
@@ -262,7 +282,18 @@ func scanTLSConf(r *Reporter, src tlsConfSource, root, path string, certs map[st
 		return 0, false
 	}
 	n, versions := 0, false
-	for i, line := range strings.Split(string(b), "\n") {
+	lines := strings.Split(string(b), "\n")
+	if src.continued {
+		// Join continuation lines onto their setting; the line number stays
+		// the setting's. Emptied lines keep the numbering right.
+		for i := len(lines) - 1; i > 0; i-- {
+			if l := lines[i]; l != "" && (l[0] == ' ' || l[0] == '\t') && strings.TrimSpace(l) != "" {
+				lines[i-1] += " " + strings.TrimSpace(l)
+				lines[i] = ""
+			}
+		}
+	}
+	for i, line := range lines {
 		if t := strings.TrimSpace(line); t != "" && strings.ContainsRune(src.comments, rune(t[0])) {
 			continue
 		}
@@ -356,8 +387,7 @@ func (e *sysEnv) checkServerTLS(ctx context.Context, r *Reporter) {
 			walkFiles(ctx, root, 4, func(p string) {
 				// Debian keeps turned-off sites and modules in *-available;
 				// the ones in use are linked from *-enabled.
-				if strings.Contains(p, "-available"+string(filepath.Separator)) ||
-					strings.HasSuffix(p, ".types") || strings.HasSuffix(p, ".dpkg-dist") {
+				if strings.Contains(p, "-available"+string(filepath.Separator)) || inactiveConf(p) {
 					return
 				}
 				_, v := scanTLSConf(r, src, dir, p, certs)

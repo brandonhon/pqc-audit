@@ -2,6 +2,7 @@ package audit
 
 import (
 	"bufio"
+	"cmp"
 	"context"
 	"fmt"
 	"io/fs"
@@ -23,13 +24,26 @@ var identOpt = regexp.MustCompile(`-i\s+([^ "']+)`)
 
 // parseGitConfig reads a git config file into "section.sub.key" -> values,
 // with keys lowercased the way git compares them.
-func parseGitConfig(path string) map[string][]string {
-	f, err := openSmall(path, maxConfig)
-	if err != nil {
+//
+// Includes are followed where they appear, as git does: include.path
+// always, and includeIf "gitdir:..." when repo (the repository folder, ""
+// for a global config) is under that folder. home expands "~".
+func parseGitConfig(path, repo, home string) map[string][]string {
+	out := map[string][]string{}
+	if !readGitConfig(path, repo, home, out, 0) {
 		return nil
 	}
+	return out
+}
+
+// readGitConfig adds one config file's settings to out; false if it
+// couldn't be read.
+func readGitConfig(path, repo, home string, out map[string][]string, depth int) bool {
+	f, err := openSmall(path, maxConfig)
+	if err != nil {
+		return false
+	}
 	defer func() { _ = f.Close() }()
-	out := map[string][]string{}
 	section := ""
 	sc := bufio.NewScanner(f)
 	for sc.Scan() {
@@ -54,9 +68,47 @@ func parseGitConfig(path string) map[string][]string {
 			}
 		}
 		key := section + "." + strings.ToLower(strings.TrimSpace(k))
-		out[key] = append(out[key], strings.Trim(v, `"`))
+		v = strings.Trim(v, `"`)
+		if depth < 5 && strings.HasSuffix(key, ".path") && (key == "include.path" || gitDirMatches(section, repo, home)) {
+			inc := expandHome(v, home)
+			if !filepath.IsAbs(inc) {
+				inc = filepath.Join(filepath.Dir(path), inc)
+			}
+			readGitConfig(inc, repo, home, out, depth+1)
+			continue
+		}
+		out[key] = append(out[key], v)
 	}
-	return out
+	return true
+}
+
+// gitDirMatches reports whether an `includeIf "gitdir:<dir>"` section
+// applies to repo. Only folder prefixes (the usual "gitdir:~/work/") are
+// matched; other conditions are not followed.
+func gitDirMatches(section, repo, home string) bool {
+	cond, ok := strings.CutPrefix(section, "includeif.")
+	if !ok || repo == "" {
+		return false
+	}
+	var dir string
+	var icase bool
+	switch {
+	case strings.HasPrefix(cond, "gitdir:"):
+		dir = strings.TrimPrefix(cond, "gitdir:")
+	case strings.HasPrefix(cond, "gitdir/i:"):
+		dir, icase = strings.TrimPrefix(cond, "gitdir/i:"), true
+	default:
+		return false
+	}
+	dir = expandHome(dir, home)
+	gitDir := filepath.Join(repo, ".git")
+	if icase {
+		dir, gitDir = strings.ToLower(dir), strings.ToLower(gitDir)
+	}
+	if strings.HasSuffix(dir, "/") {
+		return strings.HasPrefix(gitDir+"/", dir)
+	}
+	return gitDir == filepath.Clean(dir)
 }
 
 // sshHostFromURL returns the SSH host (or ssh config alias) of a git
@@ -98,13 +150,31 @@ func sshHostFromURL(u string) string {
 	return h
 }
 
+// checkKexOption rates a KexAlgorithms value given as an ssh option. A
+// +, - or ^ list changes the client's defaults rather than replacing them:
+// a removal allows nothing new, and an addition is checked on its own.
+func checkKexOption(r *Reporter, s algScope, v string) {
+	switch v[0] {
+	case '-':
+		return
+	case '+', '^':
+		s.partial = true
+		v = v[1:]
+	}
+	checkKex(r, s, v)
+}
+
 // checkGitConfig checks one git config: SSH options in core.sshCommand, the
 // SSH signing key, and remotes (collected for the git servers check).
-func (e *sysEnv) checkGitConfig(r *Reporter, path, label string, cfg map[string][]string) {
+//
+// For a repository, global is the global config it inherits: signing is
+// judged on both together, since the key and its format can be set in
+// different files.
+func (e *sysEnv) checkGitConfig(r *Reporter, path, label string, cfg, global map[string][]string) {
 	sshDir := filepath.Join(e.home, ".ssh") + string(filepath.Separator)
 	if sc := last(cfg["core.sshcommand"]); sc != "" {
 		if m := kexOpt.FindStringSubmatch(sc); m != nil {
-			checkKex(r, algScope{who: "git", where: label + " (core.sshCommand)", ordered: true, recKex: e.recKex,
+			checkKexOption(r, algScope{who: "git", where: label + " (core.sshCommand)", ordered: true, recKex: e.recKex,
 				howTo: "Remove the -o KexAlgorithms=... option from core.sshCommand so git uses the ssh client defaults, or set:"}, m[1])
 		}
 		if m := identOpt.FindStringSubmatch(sc); m != nil {
@@ -116,8 +186,12 @@ func (e *sysEnv) checkGitConfig(r *Reporter, path, label string, cfg map[string]
 			}
 		}
 	}
-	if strings.EqualFold(last(cfg["gpg.format"]), "ssh") {
-		e.checkSigningKey(r, label, last(cfg["user.signingkey"]), sshDir)
+	format, key := last(cfg["gpg.format"]), last(cfg["user.signingkey"])
+	if global != nil && (format != "" || key != "") { // only what this repository changes
+		format, key = cmp.Or(format, last(global["gpg.format"])), cmp.Or(key, last(global["user.signingkey"]))
+	}
+	if strings.EqualFold(format, "ssh") {
+		e.checkSigningKey(r, label, key, sshDir)
 	}
 	for k, urls := range cfg {
 		if !strings.HasPrefix(k, "remote.") || !strings.HasSuffix(k, ".url") && !strings.HasSuffix(k, ".pushurl") {
@@ -162,15 +236,22 @@ func (e *sysEnv) checkSigningKey(r *Reporter, label, sk, sshDir string) {
 				"Point user.signingkey at an existing key, or remove the setting.")
 			return
 		}
-		if k, _, err := ParseKeyLine(string(b)); err == nil {
-			if strings.HasPrefix(p, sshDir) && k.Rate() != Fix {
-				if !e.seenKeys["note:"+p] {
-					e.seenKeys["note:"+p] = true
-					r.Note("Git signing key " + p + " (" + k.String() + ") is rated under SSH keys.")
-				}
-			} else {
-				e.reportKey(r, "signing", keyWhere(p, k, "")+", git signing key", k)
+		k, _, err := ParseKeyLine(string(b))
+		if err != nil {
+			k, err = ParsePrivateKey(b) // a private key with no .pub next to it
+		}
+		if err != nil {
+			r.Review("Could not read the git signing key", label+" (user.signingkey = "+sk+": "+err.Error()+")",
+				"Write its public half next to it so it can be checked: ssh-keygen -y -f "+p+" > "+p+".pub")
+			return
+		}
+		if strings.HasPrefix(p, sshDir) && k.Rate() != Fix {
+			if !e.seenKeys["note:"+p] {
+				e.seenKeys["note:"+p] = true
+				r.Note("Git signing key " + p + " (" + k.String() + ") is rated under SSH keys.")
 			}
+		} else {
+			e.reportKey(r, "signing", keyWhere(p, k, "")+", git signing key", k)
 		}
 	}
 }
@@ -187,7 +268,7 @@ func findRepos(ctx context.Context, root string, maxDepth, limit int, budget tim
 	base := strings.Count(filepath.Clean(root), string(filepath.Separator))
 	var repos []string
 	cut := false
-	_ = filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
+	_ = filepath.WalkDir(walkRoot(root), func(p string, d fs.DirEntry, err error) error {
 		if err != nil || !d.IsDir() {
 			return nil
 		}
@@ -196,7 +277,7 @@ func findRepos(ctx context.Context, root string, maxDepth, limit int, budget tim
 			return filepath.SkipAll
 		}
 		name := d.Name()
-		if p != root && (strings.HasPrefix(name, ".") || skipRepoDirs[name]) {
+		if filepath.Clean(p) != filepath.Clean(root) && (strings.HasPrefix(name, ".") || skipRepoDirs[name]) {
 			return filepath.SkipDir
 		}
 		if fi, err := os.Stat(filepath.Join(p, ".git", "config")); err == nil && fi.Mode().IsRegular() {
@@ -225,14 +306,18 @@ func (e *sysEnv) checkGit(ctx context.Context, r *Reporter) {
 	if runtime.GOOS != "windows" {
 		files = append(files, "/etc/gitconfig")
 	}
+	global := map[string][]string{}
 	for _, gc := range files {
-		if cfg := parseGitConfig(gc); cfg != nil {
-			e.checkGitConfig(r, gc, gc, cfg)
+		if cfg := parseGitConfig(gc, "", e.home); cfg != nil {
+			e.checkGitConfig(r, gc, gc, cfg, nil)
+			for k, v := range cfg {
+				global[k] = append(global[k], v...)
+			}
 		}
 	}
 	if v := os.Getenv("GIT_SSH_COMMAND"); v != "" {
 		if m := kexOpt.FindStringSubmatch(v); m != nil {
-			checkKex(r, algScope{who: "git", where: "GIT_SSH_COMMAND environment variable", ordered: true, recKex: e.recKex,
+			checkKexOption(r, algScope{who: "git", where: "GIT_SSH_COMMAND environment variable", ordered: true, recKex: e.recKex,
 				howTo: "Remove the KexAlgorithms option from GIT_SSH_COMMAND, or set:"}, m[1])
 		}
 	}
@@ -241,7 +326,7 @@ func (e *sysEnv) checkGit(ctx context.Context, r *Reporter) {
 	for _, gc := range repos {
 		repo := filepath.Dir(filepath.Dir(gc))
 		e.gitRepos = append(e.gitRepos, repo)
-		e.checkGitConfig(r, gc, repo, parseGitConfig(gc))
+		e.checkGitConfig(r, gc, repo, parseGitConfig(gc, repo, e.home), global)
 	}
 	msg := fmt.Sprintf("Checked %d git repositories under %s.", len(repos), e.home)
 	if cut {

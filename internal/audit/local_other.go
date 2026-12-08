@@ -130,6 +130,7 @@ func gpgKeyInfo(algo string, bits int, curve string) KeyInfo {
 var (
 	leadingDigits = regexp.MustCompile(`^\d+`)
 	opensslVer    = regexp.MustCompile(`OpenSSL[ /](\d+)\.(\d+)\.(\d+)`)
+	inParens      = regexp.MustCompile(`\([^)]*\)`)
 	curlTLS       = regexp.MustCompile(`(OpenSSL|LibreSSL|BoringSSL|GnuTLS|wolfSSL|mbedTLS|Schannel|SecureTransport|rustls|AWS-LC)[/ ]?(\S*)`)
 	javaProp      = regexp.MustCompile(`(?m)^\s*(java\.home|java\.version) = (.+)$`)
 )
@@ -200,6 +201,9 @@ func (e *sysEnv) checkTLSLibs(ctx context.Context, r *Reporter) {
 	if p := lookPath("curl"); p != "" {
 		if out, err := run(ctx, p, "--version"); err == nil {
 			first, _, _ := strings.Cut(out, "\n")
+			// A TLS library in parentheses is one curl was built with but
+			// doesn't use by default.
+			first = inParens.ReplaceAllString(first, "")
 			if m := curlTLS.FindStringSubmatch(first); m != nil {
 				lib := strings.TrimSpace(m[1] + " " + m[2])
 				if !rateTLSLib(r, "curl ("+p+")", strings.Replace(lib, "/", " ", 1)) {
@@ -213,12 +217,16 @@ func (e *sysEnv) checkTLSLibs(ctx context.Context, r *Reporter) {
 	// RHEL, Fedora and friends: system-wide crypto policy.
 	if p := lookPath("update-crypto-policies"); p != "" {
 		pol, _ := run(ctx, p, "--show")
+		up := strings.ToUpper(pol)
 		switch {
-		case strings.HasPrefix(pol, "LEGACY"):
+		// LEGACY, or a subpolicy that turns SHA-1 or RC4 back on.
+		case strings.HasPrefix(up, "LEGACY") || strings.Contains(up, ":SHA1") || strings.Contains(up, ":AD-SUPPORT"):
 			r.Fix("System crypto policy allows legacy algorithms", "update-crypto-policies: "+pol,
-				"Switch back to the default policy (or FUTURE):\n    update-crypto-policies --set DEFAULT")
-		case pol != "":
+				"Switch back to the default policy (or FUTURE), without the SHA1 or AD-SUPPORT subpolicies:\n    update-crypto-policies --set DEFAULT")
+		case strings.HasPrefix(up, "FUTURE") || strings.Contains(up, "PQ"):
 			r.Pass("System crypto policy is " + pol)
+		case pol != "":
+			r.Note("System crypto policy is " + pol + ". Whether it includes ML-KEM depends on the OS release (RHEL 10 and Fedora 42 do).")
 		}
 	}
 
@@ -294,7 +302,14 @@ func (e *sysEnv) checkKerberos(ctx context.Context, r *Reporter) {
 	files := []string{"/etc/krb5.conf", "/usr/local/etc/krb5.conf", "/opt/homebrew/etc/krb5.conf",
 		`C:\ProgramData\MIT\Kerberos5\krb5.ini`}
 	more, _ := filepath.Glob("/etc/krb5.conf.d/*")
-	files = append(files, more...)
+	if e.checkKerberosFiles(r, append(files, more...)) == 0 {
+		r.Note("No Kerberos configuration found.")
+	}
+}
+
+// checkKerberosFiles rates the encryption settings in each krb5 file and
+// returns how many could be read.
+func (e *sysEnv) checkKerberosFiles(r *Reporter, files []string) int {
 	n := 0
 	for _, f := range files {
 		b, err := readSmall(f, 1<<20)
@@ -310,7 +325,7 @@ func (e *sysEnv) checkKerberos(ctx context.Context, r *Reporter) {
 			where := fmt.Sprintf("%s line %d", f, i+1)
 			key, val := strings.ToLower(m[1]), strings.ToLower(m[2])
 			if key == "allow_weak_crypto" {
-				if strings.HasPrefix(strings.TrimSpace(val), "t") || strings.HasPrefix(strings.TrimSpace(val), "y") {
+				if v := strings.TrimSpace(val); slices.Contains([]string{"true", "t", "yes", "y", "on", "1"}, v) {
 					r.Fix("Kerberos allows weak encryption (allow_weak_crypto)", where, "Remove the line or set:\n    allow_weak_crypto = false")
 				}
 				continue
@@ -318,6 +333,7 @@ func (e *sysEnv) checkKerberos(ctx context.Context, r *Reporter) {
 			var weak, aes128 []string
 			for _, t := range splitVals(val) {
 				switch {
+				case strings.HasPrefix(t, "-"): // removes the type (krb5 1.18+)
 				case strings.Contains(t, "des") || strings.Contains(t, "rc4") || strings.Contains(t, "arcfour"):
 					weak = append(weak, t)
 				case strings.Contains(t, "aes128"):
@@ -334,9 +350,7 @@ func (e *sysEnv) checkKerberos(ctx context.Context, r *Reporter) {
 			}
 		}
 	}
-	if n == 0 {
-		r.Note("No Kerberos configuration found.")
-	}
+	return n
 }
 
 // checkSchannel reads the Windows TLS protocol switches.
