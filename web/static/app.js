@@ -844,7 +844,7 @@ const SITE_COLUMNS = {
     },
   },
   ssh: {
-    names: ["Post-quantum key exchange", "Weak key exchange off", "Ciphers", "MACs", "Host keys", "OpenSSH"],
+    names: ["Post-quantum key exchange", "Weak key exchange off", "Ciphers", "MACs", "Host keys", "SSH software"],
     cells(f, assets) {
       const proto = assets.find((a) => a.kind === "protocol") || {};
       const kx = proto.keyExchange || [];
@@ -858,7 +858,9 @@ const SITE_COLUMNS = {
         f("Weak ciphers allowed") ? cell("fix", "Weak ones offered") : cell("pass", "OK"),
         f("Weak MACs allowed") ? cell("fix", "Weak ones offered") : f("Legacy MACs") ? cell("plan", "SHA-1 offered") : cell("pass", "OK"),
         cell(f("Remote server signs with RSA SHA-1") ? "fix" : worst, hostKeys.map((c) => c.text).join(", ") || "Unknown"),
-        f("OpenSSH is too old") ? cell("fix", banner) : f("OpenSSH does not support ML-KEM") ? cell("review", banner) : cell("pass", banner || "Unknown"),
+        // Only OpenSSH versions are rated; other servers (GitLab-SSHD, GitHub's) are shown as they name themselves.
+        f("OpenSSH is too old") ? cell("fix", banner) : f("OpenSSH does not support ML-KEM") ? cell("review", banner)
+          : banner.startsWith("OpenSSH_") ? cell("pass", banner) : cell("none", banner ? banner + " (not rated)" : "Unknown"),
       ];
     },
   },
@@ -921,7 +923,10 @@ function renderSiteView() {
       r.cells.map(cellEl),
       h("td", { class: "num", text: r.checked ? String(r.fix) : "—" })))),
     h("tfoot", {}, h("tr", {}, h("th", { scope: "row", text: `Across ${checked.length} checked` }),
-      spec.names.map((_, k) => h("td", { text: `${checked.filter((r) => r.cells[k].state === "pass").length} of ${checked.length}` })),
+      spec.names.map((_, k) => {
+        const rated = checked.filter((r) => r.cells[k].state !== "none");
+        return h("td", { text: rated.length ? `${rated.filter((r) => r.cells[k].state === "pass").length} of ${rated.length}` : "—" });
+      }),
       h("td", { class: "num", text: String(rows.reduce((a, r) => a + r.fix, 0)) }))));
   const detail = h("section", { class: "site-detail", "aria-live": "polite" },
     h("h3", { text: sel.top.length ? `${sel.name}: change these first` : `${sel.name}: nothing to fix or review` }),
@@ -1224,6 +1229,15 @@ document.addEventListener("DOMContentLoaded", () => {
   });
   const target = $("#target");
   target.addEventListener("input", () => { autosize(); updateRunLabel(); });
+  // The buttons beside the box (Stop, Download report) change its width, and
+  // so how its text wraps: refit the height whenever the width changes.
+  let targetWidth = 0;
+  new ResizeObserver(([entry]) => {
+    if (entry.contentRect.width !== targetWidth) {
+      targetWidth = entry.contentRect.width;
+      autosize();
+    }
+  }).observe(target);
   // Enter runs the scan; Shift+Enter adds a line for another address.
   target.addEventListener("keydown", (e) => {
     if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); $("#scan-form").requestSubmit(); }
