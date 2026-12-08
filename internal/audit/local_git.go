@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"net"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
 	"runtime"
@@ -100,15 +101,16 @@ func gitDirMatches(section, repo, home string) bool {
 	default:
 		return false
 	}
-	dir = expandHome(dir, home)
-	gitDir := filepath.Join(repo, ".git")
+	// git writes these paths with "/" on Windows too.
+	dir = filepath.ToSlash(expandHome(dir, home))
+	gitDir := filepath.ToSlash(filepath.Join(repo, ".git"))
 	if icase {
 		dir, gitDir = strings.ToLower(dir), strings.ToLower(gitDir)
 	}
 	if strings.HasSuffix(dir, "/") {
 		return strings.HasPrefix(gitDir+"/", dir)
 	}
-	return gitDir == filepath.Clean(dir)
+	return gitDir == path.Clean(dir)
 }
 
 // sshHostFromURL returns the SSH host (or ssh config alias) of a git
