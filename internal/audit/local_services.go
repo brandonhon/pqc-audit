@@ -125,6 +125,29 @@ func parseLsof(out string) []listener {
 	return ls
 }
 
+// parseDarwinNetstat reads macOS `netstat -an -p tcp`, which lists every
+// listening port (lsof only shows other users' ports to root). Addresses
+// end in ".port": "127.0.0.1.631", "*.22", "::1.8443".
+func parseDarwinNetstat(out string) []listener {
+	var ls []listener
+	for _, l := range strings.Split(out, "\n") {
+		f := strings.Fields(l)
+		if len(f) < 6 || !strings.HasPrefix(f[0], "tcp") || f[5] != "LISTEN" {
+			continue
+		}
+		i := strings.LastIndex(f[3], ".")
+		if i < 0 {
+			continue
+		}
+		port, err := strconv.Atoi(f[3][i+1:])
+		if err != nil {
+			continue
+		}
+		ls = append(ls, listener{addr: connectAddr(f[3][:i], port)})
+	}
+	return ls
+}
+
 // parseNetstat reads Windows `netstat -ano -p TCP` / `-p TCPv6`.
 func parseNetstat(out string) []listener {
 	var ls []listener
@@ -162,12 +185,15 @@ func listListeners(ctx context.Context) ([]listener, error) {
 		}
 		return ls, nil
 	case "darwin":
-		// +c0: full program names (lsof cuts them to 9 characters otherwise).
-		out, err := run(ctx, "lsof", "-nP", "+c0", "-iTCP", "-sTCP:LISTEN")
-		if err != nil && out == "" {
+		// netstat lists every port; lsof names the programs it can see
+		// (+c0: full names, not cut to 9 characters).
+		out, err := run(ctx, "netstat", "-an", "-p", "tcp")
+		if err != nil {
 			return nil, err
 		}
-		return parseLsof(out), nil
+		ls := parseDarwinNetstat(out)
+		lsofOut, _ := run(ctx, "lsof", "-nP", "+c0", "-iTCP", "-sTCP:LISTEN")
+		return withNames(ls, parseLsof(lsofOut)), nil
 	case "windows":
 		var ls []listener
 		for _, p := range []string{"TCP", "TCPv6"} {
@@ -180,6 +206,27 @@ func listListeners(ctx context.Context) ([]listener, error) {
 		return ls, nil
 	}
 	return nil, fmt.Errorf("listing ports is not supported on %s", runtime.GOOS)
+}
+
+// withNames copies program names and IDs from named onto ls by address,
+// and keeps any listener only named has.
+func withNames(ls, named []listener) []listener {
+	byAddr := map[string]listener{}
+	for _, n := range named {
+		byAddr[n.addr] = n
+	}
+	for i := range ls {
+		if n, ok := byAddr[ls[i].addr]; ok {
+			ls[i] = n
+			delete(byAddr, n.addr)
+		}
+	}
+	for _, n := range named { // in lsof order, for a stable result
+		if _, ok := byAddr[n.addr]; ok {
+			ls = append(ls, n)
+		}
+	}
+	return ls
 }
 
 // linuxOwner describes the process pid for a finding: the program (from
@@ -259,8 +306,28 @@ func parseTasklist(out string) map[int]winProc {
 	return procs
 }
 
-// windowsOwner describes the process pid for a finding.
-func windowsOwner(procs map[int]winProc, pid int) string {
+// parseSCQuery reads `sc.exe query type= service state= all` into
+// display names by service name: "TermService" -> "Remote Desktop Services".
+func parseSCQuery(out string) map[string]string {
+	names := map[string]string{}
+	var svc string
+	for _, l := range strings.Split(out, "\n") {
+		k, v, ok := strings.Cut(strings.TrimSpace(l), ": ")
+		switch {
+		case !ok:
+		case k == "SERVICE_NAME":
+			svc = strings.TrimSpace(v)
+		case k == "DISPLAY_NAME" && svc != "":
+			names[svc] = strings.TrimSpace(v)
+		}
+	}
+	return names
+}
+
+// windowsOwner describes the process pid for a finding. Services are shown
+// by the name the Services app uses, with the name Get-Service and sc take
+// in brackets when it differs.
+func windowsOwner(procs map[int]winProc, display map[string]string, pid int) string {
 	if pid == 4 {
 		// The kernel's HTTP server, shared by IIS, WinRM and others.
 		return "System: HTTP.sys, used by IIS, WinRM and other Windows web services"
@@ -269,14 +336,21 @@ func windowsOwner(procs map[int]winProc, pid int) string {
 	if !ok {
 		return ""
 	}
-	switch {
-	case p.services == "":
+	if p.services == "" {
 		return p.image
-	case strings.Contains(p.services, ","):
-		return p.image + ", services " + strings.ReplaceAll(p.services, ",", ", ")
-	default:
-		return p.image + ", service " + p.services
 	}
+	var svcs []string
+	for _, name := range strings.Split(p.services, ",") {
+		if d := display[name]; d != "" && d != name {
+			name = d + " [" + name + "]"
+		}
+		svcs = append(svcs, name)
+	}
+	label := ", service "
+	if len(svcs) > 1 {
+		label = ", services "
+	}
+	return p.image + label + strings.Join(svcs, ", ")
 }
 
 // describeOwners replaces each listener's process name with a fuller
@@ -297,8 +371,10 @@ func describeOwners(ctx context.Context, ls []listener) {
 			return
 		}
 		procs := parseTasklist(out)
+		scOut, _ := run(ctx, "sc.exe", "query", "type=", "service", "state=", "all")
+		display := parseSCQuery(scOut)
 		for i := range ls {
-			ls[i].proc = windowsOwner(procs, ls[i].pid)
+			ls[i].proc = windowsOwner(procs, display, ls[i].pid)
 		}
 	}
 }

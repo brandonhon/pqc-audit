@@ -13,6 +13,7 @@ import (
 	"io"
 	"log"
 	"math/big"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -197,6 +198,20 @@ LISTEN 0 511 [::]:443 [::]:* users:(("nginx",pid=9,fd=6))`
 		t.Errorf("lsof: got %+v", got)
 	}
 
+	darwin := "Active Internet connections (including servers)\nProto Recv-Q Send-Q  Local Address          Foreign Address        (state)\n" +
+		"tcp4       0      0  127.0.0.1.631          *.*                    LISTEN\n" +
+		"tcp46      0      0  *.22                   *.*                    LISTEN\n" +
+		"tcp6       0      0  ::1.8443               *.*                    LISTEN\n" +
+		"tcp4       0      0  10.0.0.5.50000         1.2.3.4.443            ESTABLISHED\n"
+	gotDarwin := parseDarwinNetstat(darwin)
+	if !reflect.DeepEqual(gotDarwin, []listener{{addr: "127.0.0.1:631"}, {addr: "127.0.0.1:22"}, {addr: "[::1]:8443"}}) {
+		t.Errorf("macOS netstat: got %+v", gotDarwin)
+	}
+	merged := withNames(gotDarwin, []listener{{"[::1]:8443", "nginx", 99}, {"127.0.0.1:7000", "ControlCenter", 512}})
+	if !reflect.DeepEqual(merged, []listener{{addr: "127.0.0.1:631"}, {addr: "127.0.0.1:22"}, {"[::1]:8443", "nginx", 99}, {"127.0.0.1:7000", "ControlCenter", 512}}) {
+		t.Errorf("merged: got %+v", merged)
+	}
+
 	netstat := "  Proto  Local Address  Foreign Address  State  PID\n  TCP    0.0.0.0:135    0.0.0.0:0        LISTENING  1004\n  TCP    [::]:3389      [::]:0           LISTENING  1200\n  TCP    10.0.0.5:50000 1.2.3.4:443      ESTABLISHED 9\n"
 	if got := parseNetstat(netstat); !reflect.DeepEqual(got, []listener{{"127.0.0.1:135", "", 1004}, {"[::1]:3389", "", 1200}}) {
 		t.Errorf("netstat: got %+v", got)
@@ -248,15 +263,27 @@ func TestWindowsOwner(t *testing.T) {
 "svchost.exe","1048","RpcEptMapper,RpcSs"
 "svchost.exe","2200","WinRM"
 "httpd.exe","3300","N/A"
+"multipassd.exe","4400","Multipass"
+`)
+	display := parseSCQuery(`SERVICE_NAME: RpcSs
+DISPLAY_NAME: Remote Procedure Call (RPC)
+        TYPE               : 20  WIN32_SHARE_PROCESS
+
+SERVICE_NAME: WinRM
+DISPLAY_NAME: Windows Remote Management (WS-Management)
+
+SERVICE_NAME: Multipass
+DISPLAY_NAME: Multipass
 `)
 	for pid, want := range map[int]string{
 		4:    "System: HTTP.sys, used by IIS, WinRM and other Windows web services",
-		1048: "svchost.exe, services RpcEptMapper, RpcSs",
-		2200: "svchost.exe, service WinRM",
+		1048: "svchost.exe, services RpcEptMapper, Remote Procedure Call (RPC) [RpcSs]",
+		2200: "svchost.exe, service Windows Remote Management (WS-Management) [WinRM]",
 		3300: "httpd.exe",
+		4400: "multipassd.exe, service Multipass",
 		5:    "",
 	} {
-		if got := windowsOwner(procs, pid); got != want {
+		if got := windowsOwner(procs, display, pid); got != want {
 			t.Errorf("pid %d: got %q, want %q", pid, got, want)
 		}
 	}
@@ -272,6 +299,30 @@ func TestOwnerText(t *testing.T) {
 			t.Errorf("%+v: got %q, want %q", l, got, want)
 		}
 	}
+}
+
+// On macOS, check the netstat parser against the real tool: it must see a
+// port this test listens on.
+func TestDarwinNetstatSeesOurPort(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("macOS only")
+	}
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = ln.Close() }()
+	out, err := run(context.Background(), "netstat", "-an", "-p", "tcp")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := ln.Addr().String()
+	for _, l := range parseDarwinNetstat(out) {
+		if l.addr == want {
+			return
+		}
+	}
+	t.Errorf("%s not found in netstat output:\n%s", want, out)
 }
 
 func TestServicesFindsLocalTLS(t *testing.T) {
