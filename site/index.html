@@ -223,9 +223,10 @@
       <p>Accepts a host, <code>host:port</code> or URL, and checks:</p>
       <ul>
         <li>TLS 1.0 through 1.3</li>
-        <li>Hybrid groups X25519MLKEM768, SecP256r1MLKEM768 and SecP384r1MLKEM1024</li>
+        <li>Hybrid groups X25519MLKEM768, SecP256r1MLKEM768 and SecP384r1MLKEM1024, and whether the server prefers them</li>
         <li>RC4, 3DES, non-forward-secret and CBC suites</li>
-        <li>The certificate's key, signature, expiry and chain</li>
+        <li>Each certificate's key, signature, expiry and chain</li>
+        <li>Whether a mail or database server offers TLS at all</li>
       </ul>
     </div>
   </div>
@@ -255,7 +256,7 @@ pqc-audit scan -f hosts.txt -format cbom -o inventory.cdx.json tls</code></pre>
   <ul class="priv-grid">
     <li><strong>Local only.</strong> It listens on loopback and opens a private link. A random token guards the API, and requests for any other host name are refused.</li>
     <li><strong>No telemetry.</strong> The page loads nothing from outside. The only connections out are to the servers you choose to scan.</li>
-    <li><strong>Read-only.</strong> It reads settings and keys and changes nothing. Remote checks never log in.</li>
+    <li><strong>Read-only.</strong> It reads settings and keys and changes nothing. Remote checks never log in. Run as root, it only runs programs that only administrators can change.</li>
   </ul>
 </section>
 

@@ -16,6 +16,16 @@ make run     # builds and opens the app
 
 CI runs the same tests and the smoke test on Linux, macOS and Windows.
 
+Other parts of the repository:
+
+- `web/static` is the page, served from the binary. It is plain HTML, CSS
+  and JavaScript with no build step.
+- `site/` is the website. `make site-serve` previews it, and pushes to
+  `main` publish it to GitHub Pages.
+- `assets/icons/` holds the icons; `make icons` regenerates them and the
+  Windows `.exe` icon (see its README).
+- A `v*` tag builds every platform and publishes a GitHub release.
+
 ## Adding or changing a check
 
 - Checks live in `internal/audit`. Report through the `Reporter`
