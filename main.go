@@ -1,3 +1,9 @@
+// The audit has to connect to the weak servers it reports on: certificates
+// with RSA keys under 1024 bits, and TLS 1.2 servers that only sign with
+// SHA-1. Go refuses both by default.
+//go:debug rsa1024min=0
+//go:debug tlssha1=1
+
 // pqc-audit checks a computer, an SSH server or a website for cryptography
 // that quantum computers will break, following NSA's December 2026 call to
 // move to post-quantum cryptography (CNSA 2.0) now. It runs a local web UI.

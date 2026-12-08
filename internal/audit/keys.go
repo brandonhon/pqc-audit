@@ -2,6 +2,7 @@ package audit
 
 import (
 	"bytes"
+	"crypto/dsa" //nolint:staticcheck // deprecated for use, but DSA keys must still be recognized to be rated
 	"crypto/ecdsa"
 	"crypto/ed25519"
 	"crypto/rsa"
@@ -73,7 +74,7 @@ func (k KeyInfo) Rate() Severity {
 		return Plan
 	case "ECDSA":
 		switch k.Curve {
-		case "P-256":
+		case "P-224", "P-256":
 			return Fix
 		case "P-384", "P-521":
 			return Plan
@@ -251,6 +252,8 @@ func CryptoKeyInfo(pub any) KeyInfo {
 		return KeyInfo{Family: "ECDSA", Curve: k.Curve.Params().Name}
 	case ed25519.PublicKey:
 		return KeyInfo{Family: "ED25519"}
+	case *dsa.PublicKey:
+		return KeyInfo{Family: "DSA"}
 	}
 	return KeyInfo{Family: "UNKNOWN", Name: fmt.Sprintf("%T", pub)}
 }

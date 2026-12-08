@@ -9,6 +9,7 @@ import (
 	"io"
 	"net"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -121,7 +122,15 @@ func parseKexInit(br *bufio.Reader) (*kexInit, error) {
 func hostKeyFor(ctx context.Context, addr, alg string) (ssh.PublicKey, error) {
 	var got ssh.PublicKey
 	stop := errors.New("got host key")
+	// Offer every algorithm, insecure ones too: old servers, the likeliest
+	// to have weak host keys, often offer nothing else.
+	sup, old := ssh.SupportedAlgorithms(), ssh.InsecureAlgorithms()
 	cfg := &ssh.ClientConfig{
+		Config: ssh.Config{
+			KeyExchanges: slices.Concat(sup.KeyExchanges, old.KeyExchanges),
+			Ciphers:      slices.Concat(sup.Ciphers, old.Ciphers),
+			MACs:         slices.Concat(sup.MACs, old.MACs),
+		},
 		User:              "pqc-audit",
 		HostKeyAlgorithms: []string{alg},
 		HostKeyCallback: func(_ string, _ net.Addr, k ssh.PublicKey) error {
@@ -211,8 +220,12 @@ func SSHChecks(target string) ([]Check, string, error) {
 				if k.Family == "RSA" {
 					pk, err := hostKeyFor(ctx, addr, alg)
 					ck, ok := pk.(ssh.CryptoPublicKey)
+					if ctx.Err() != nil {
+						return
+					}
 					if err != nil || !ok {
-						r.Note("Could not fetch the RSA host key to check its size.")
+						r.Review("Could not fetch the RSA host key", kw,
+							"Check its size on the server: ssh-keygen -lf /etc/ssh/ssh_host_rsa_key.pub (under 3072 bits is below CNSA 1.0).")
 						continue
 					}
 					k = CryptoKeyInfo(ck.CryptoPublicKey())

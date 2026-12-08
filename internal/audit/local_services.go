@@ -27,11 +27,14 @@ type listener struct {
 }
 
 // connectAddr turns a listen address into one we can dial: wildcards
-// become loopback. Zone suffixes such as %lo are dropped.
+// become loopback. Zones such as %lo are dropped, except on link-local
+// addresses, which can't be reached without one.
 func connectAddr(host string, port int) string {
 	host = strings.Trim(host, "[]")
 	if i := strings.Index(host, "%"); i >= 0 {
-		host = host[:i]
+		if ip := net.ParseIP(host[:i]); ip == nil || !ip.IsLinkLocalUnicast() {
+			host = host[:i]
+		}
 	}
 	switch host {
 	case "", "*", "0.0.0.0":
@@ -143,7 +146,11 @@ func parseDarwinNetstat(out string) []listener {
 		if err != nil {
 			continue
 		}
-		ls = append(ls, listener{addr: connectAddr(f[3][:i], port)})
+		host := f[3][:i]
+		if host == "*" && f[0] == "tcp6" { // IPv6 only: 127.0.0.1 would not reach it
+			host = "::"
+		}
+		ls = append(ls, listener{addr: connectAddr(host, port)})
 	}
 	return ls
 }
@@ -464,12 +471,16 @@ func (e *sysEnv) checkServices(ctx context.Context, r *Reporter) {
 		host, _, _ := net.SplitHostPort(l.addr)
 		p := &tlsProbe{t: tlsTarget{host: host, addr: l.addr, timeout: 3 * time.Second}, where: where}
 		if err := p.connect(ctx); err != nil {
+			if ctx.Err() == nil {
+				r.Review("Could not connect over TLS", where+" ("+err.Error()+")",
+					"It answered TLS a moment earlier. Run the audit again; if it keeps failing, check the service's TLS settings.")
+			}
 			continue
 		}
 		p.versions(ctx, r)
 		p.pq(ctx, r)
 		p.ciphers(ctx, r)
-		p.cert(r, false)
+		p.cert(ctx, r, false)
 	}
 	msg := fmt.Sprintf("Checked %d listening ports; %d use TLS.", len(ls), n)
 	if n > maxTLSServices {

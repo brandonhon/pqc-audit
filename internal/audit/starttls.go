@@ -144,8 +144,13 @@ func readBER(r io.Reader) ([]byte, error) {
 	return body, err
 }
 
+// errNoTLS means the server answered but refused to start TLS: its traffic
+// is in the clear.
+var errNoTLS = errors.New("server does not offer TLS")
+
 // startTLS runs a protocol's preamble on conn so the next bytes are a TLS
-// handshake. Nothing is buffered past the server's go-ahead.
+// handshake. Nothing is buffered past the server's go-ahead. A server that
+// says no returns an error wrapping errNoTLS.
 func startTLS(conn net.Conn, proto string) error {
 	br := bufio.NewReaderSize(conn, 4096)
 	send := func(s string) error { _, err := io.WriteString(conn, s); return err }
@@ -159,8 +164,24 @@ func startTLS(conn net.Conn, proto string) error {
 		}
 		return nil
 	}
-	// line waits for a line starting with prefix. Untagged IMAP lines
-	// ("* CAPABILITY ...") may come first and are skipped.
+	// goAhead reads the reply to the request to start TLS: want, or a 5xx
+	// refusal (errNoTLS). A 4xx, such as 421 for too many connections, is
+	// a temporary failure, not a refusal.
+	goAhead := func(want string) error {
+		code, err := readSMTPReply(br)
+		switch {
+		case err != nil:
+			return err
+		case code == want:
+			return nil
+		case strings.HasPrefix(code, "5"):
+			return fmt.Errorf("%w (reply %s)", errNoTLS, code)
+		}
+		return fmt.Errorf("server replied %s, expected %s", code, want)
+	}
+	// line waits for a line starting with prefix and keeps it in last.
+	// Untagged IMAP lines ("* CAPABILITY ...") may come first and are skipped.
+	var last string
 	line := func(prefix string) error {
 		for {
 			l, err := readLine(br)
@@ -168,6 +189,7 @@ func startTLS(conn net.Conn, proto string) error {
 				return err
 			}
 			if strings.HasPrefix(l, prefix) {
+				last = l
 				return nil
 			}
 			if !strings.HasPrefix(l, "* ") {
@@ -183,7 +205,7 @@ func startTLS(conn net.Conn, proto string) error {
 			if err = send("EHLO pqc-audit.invalid\r\n"); err == nil {
 				if err = expect("250"); err == nil {
 					if err = send("STARTTLS\r\n"); err == nil {
-						err = expect("220")
+						err = goAhead("220")
 					}
 				}
 			}
@@ -191,19 +213,23 @@ func startTLS(conn net.Conn, proto string) error {
 	case "ftp":
 		if err = expect("220"); err == nil {
 			if err = send("AUTH TLS\r\n"); err == nil {
-				err = expect("234")
+				err = goAhead("234")
 			}
 		}
 	case "imap":
 		if err = line("* OK"); err == nil {
 			if err = send("a1 STARTTLS\r\n"); err == nil {
-				err = line("a1 OK")
+				if err = line("a1 "); err == nil && !strings.HasPrefix(last, "a1 OK") {
+					err = errNoTLS
+				}
 			}
 		}
 	case "pop3":
 		if err = line("+OK"); err == nil {
 			if err = send("STLS\r\n"); err == nil {
-				err = line("+OK")
+				if err = line(""); err == nil && !strings.HasPrefix(last, "+OK") {
+					err = errNoTLS
+				}
 			}
 		}
 	case "postgres":
@@ -212,7 +238,7 @@ func startTLS(conn net.Conn, proto string) error {
 		if err = send(string(req)); err == nil {
 			var b [1]byte
 			if _, err = io.ReadFull(conn, b[:]); err == nil && b[0] != 'S' {
-				err = errors.New("server does not offer TLS")
+				err = errNoTLS
 			}
 		}
 	case "ldap":
@@ -222,7 +248,7 @@ func startTLS(conn net.Conn, proto string) error {
 		if err = send(string(req)); err == nil {
 			var resp []byte
 			if resp, err = readBER(conn); err == nil && !bytes.Contains(resp, []byte{0x0a, 0x01, 0x00}) {
-				err = errors.New("server refused StartTLS")
+				err = errNoTLS
 			}
 		}
 	default:

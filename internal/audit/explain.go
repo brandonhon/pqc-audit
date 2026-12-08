@@ -88,6 +88,7 @@ var explanations = []explanation{
 	{"Weak ", whyFloor, WhoYou}, // every other "Weak … key" finding
 	{"Remote server uses a weak host key", whyFloor, WhoYou},
 
+	{"Server does not offer TLS", "Everything it carries, passwords included, crosses the network in the clear.", WhoYou},
 	{"Could not", whyRead, WhoYou},
 	{"Key file could not be read", whyRead, WhoYou},
 	{"sshd config could not be read", whyRead, WhoYou},

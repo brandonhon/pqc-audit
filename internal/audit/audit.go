@@ -152,7 +152,8 @@ func Run(ctx context.Context, kind, target string, checks []Check, emit func(Eve
 		func() {
 			defer func() {
 				if p := recover(); p != nil {
-					r.Note(fmt.Sprintf("This check stopped early: %v", p))
+					r.Review("Could not finish this check", fmt.Sprintf("%s: %v", c.Title, p),
+						"Its results are incomplete. Please report this at https://github.com/brandonhon/pqc-audit/issues.")
 				}
 			}()
 			c.Run(ctx, r)
