@@ -106,15 +106,6 @@ func (r *Reporter) Fix(title, where, fix string)    { r.finding(Fix, title, wher
 func (r *Reporter) Review(title, where, fix string) { r.finding(Review, title, where, fix) }
 func (r *Reporter) Plan(title, where, fix string)   { r.finding(Plan, title, where, fix) }
 
-// Add reports at a computed severity; Pass becomes a passed check.
-func (r *Reporter) Add(sev Severity, title, where, fix string) {
-	if sev == Pass {
-		r.Pass(where)
-		return
-	}
-	r.finding(sev, title, where, fix)
-}
-
 // Pass reports a check that meets the guidance.
 func (r *Reporter) Pass(text string) {
 	k := "pass|" + text
