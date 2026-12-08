@@ -73,8 +73,8 @@ The page in the browser downloads PDF, CSV and JSON.
 | `4` | The report could not be written |
 | `130` | Stopped with Ctrl+C; the report is partial |
 
-In CI, a non-zero status fails the job. For example, to fail when a site has
-anything to fix:
+In CI, a non-zero status fails the job. For example, this fails when a site
+has something that must be fixed, and keeps the report:
 
 ```sh
 pqc-audit scan -format markdown tls example.com > pqc.md
