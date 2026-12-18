@@ -67,8 +67,26 @@ jobs:
         with:
           version: v2.11
 
+  vuln:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      # Scans the go.mod toolchain's stdlib too, which Dependabot never bumps.
+      # Per GOOS, since each platform's audit code is in its own files.
+      - name: govulncheck
+        run: |
+          go install golang.org/x/vuln/cmd/govulncheck@latest
+          for os in linux darwin windows; do
+            echo "== $os"
+            GOOS=$os govulncheck ./...
+          done
+
   build:
-    needs: [test, lint]
+    needs: [test, lint, vuln]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
