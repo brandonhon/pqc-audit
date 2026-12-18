@@ -1,6 +1,6 @@
 module github.com/brandonhon/pqc-audit
 
-go 1.26.0
+go 1.26.12
 
 require golang.org/x/crypto v0.61.0
 
